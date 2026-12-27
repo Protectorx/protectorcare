@@ -9,6 +9,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { participantReportPathOk } from "../_shared/storage-path.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
+
+// SEC6: what the subcontractor is told when the participant's provider's subscription has ended.
+const NOT_FILED = "The participant's provider's ProtectorCare subscription has ended, so reports can't be filed into its records.";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -77,6 +81,12 @@ Deno.serve(async (req) => {
     }
 
     // action === "upload"
+    // SEC6: nothing is filed into an organisation whose subscription has ended (read-only or closed), before the
+    // file is read or stored
+    const writable = await checkTenantWritable(admin, participant.tenant_id);
+    if (!writable.ok) {
+      return json(writable.status, writable.status === 403 ? { error: "organisation_read_only", message: NOT_FILED } : writable.body);
+    }
     const fileB64 = body?.file_base64 as string | undefined;
     const fileName = String(body?.file_name || "report.pdf").slice(0, 200).replace(/[^\w.\-() ]+/g, "_");
     const mimeType = String(body?.mime_type || "application/octet-stream");

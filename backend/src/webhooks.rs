@@ -54,6 +54,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// What a parked delivery says when its endpoint is off. (The console shows it.)
 const ENDPOINT_OFF: &str = "endpoint disabled (circuit breaker)";
+/// Why a closed organisation's delivery was not sent (SEC6, `tenant_access_state` closed).
+const ORGANISATION_CLOSED: &str = "organisation_closed: not sent, as the organisation's access has ended";
 
 /// What one run did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -526,8 +528,12 @@ async fn park(state: &AppState, delivery: &Due, why: &str, counts_as_attempt: bo
     tx.commit().await
 }
 
-/// Park, in one step, everything waiting for endpoints that are off, and anything whose endpoint is not its own
-/// organisation's. None of it takes a place in a run. Returns how many were parked.
+/// Park, in one step, everything waiting for endpoints that are off, anything whose endpoint is not its own
+/// organisation's, and everything of an organisation whose access has ended (SEC6: its read-only window is over;
+/// nothing more of its records goes to its integrations, and on renewal an administrator can send any of them again
+/// from the console). The read-only window still sends. None of it takes a place in a run. Returns how many were
+/// parked. (Which organisations are closed is worked out once a statement, from the windows that have ended, never
+/// once a delivery: a closed organisation's queue can be long.)
 async fn park_what_cannot_go(state: &AppState, only_tenant: Option<Uuid>) -> Result<u64, sqlx::Error> {
     let mut tx = as_service(state).await?;
     let off = sqlx::query(
@@ -550,8 +556,18 @@ async fn park_what_cannot_go(state: &AppState, only_tenant: Option<Uuid>) -> Res
     .bind(only_tenant)
     .execute(&mut *tx)
     .await?;
+    let closed = sqlx::query(
+        "update public.webhook_deliveries d set status = 'dead', last_status_code = null, last_error = $2 \
+          where d.status = 'pending' and ($1::uuid is null or d.tenant_id = $1) \
+            and d.tenant_id = any(array(select w.tenant_id from public.tenant_lapse_windows w \
+                                         where w.closes_at <= now() and not public.tenant_read_open(w.tenant_id)))",
+    )
+    .bind(only_tenant)
+    .bind(ORGANISATION_CLOSED)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(off.rows_affected() + crossed.rows_affected())
+    Ok(off.rows_affected() + crossed.rows_affected() + closed.rows_affected())
 }
 
 /// Switch an endpoint off, park what is waiting for it, and tell the organisation's managers why.
@@ -630,7 +646,8 @@ async fn run(state: &AppState, only_tenant: Option<Uuid>, network: Option<TestNe
     let due: Vec<Due> = async {
         let mut tx = as_service(state).await?;
         // The body is taken as text, as the database holds it, and never parsed here. At most a few for each
-        // endpoint and each organisation, so that no one of them fills a run.
+        // endpoint and each organisation, so that no one of them fills a run. None of an organisation that closed
+        // since the parking step above (the next run parks them).
         let due = sqlx::query_as(
             "select id, tenant_id, event_type, body, attempts, endpoint_id from ( \
                select *, row_number() over (partition by tenant_id order by next_attempt_at, id) as of_tenant from ( \
@@ -642,6 +659,8 @@ async fn run(state: &AppState, only_tenant: Option<Uuid>, network: Option<TestNe
                      on e.id = d.endpoint_id and e.tenant_id = d.tenant_id and e.is_active \
                   where d.status = 'pending' and d.next_attempt_at <= now() \
                     and ($2::uuid is null or d.tenant_id = $2) \
+                    and d.tenant_id <> all(array(select w.tenant_id from public.tenant_lapse_windows w \
+                                                  where w.closes_at <= now() and not public.tenant_read_open(w.tenant_id))) \
                ) by_endpoint where of_endpoint <= $4 \
              ) by_tenant \
              where of_tenant <= $5 \

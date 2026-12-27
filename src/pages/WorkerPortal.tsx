@@ -9,6 +9,7 @@ import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-m
 import { useAuth } from "@/contexts/AuthContext";
 import { Link, Navigate } from "react-router-dom";
 import { useCoordinationAccess } from "@/hooks/use-coordination";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { QueryError } from "@/components/QueryError";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -782,6 +783,9 @@ export default function WorkerPortal() {
   // Support coordinators reach their Coordination workspace from here; a coordinator with no
   // employee (support-worker) record has no worker portal and is sent there instead.
   const { data: coordAccess, isLoading: coordLoading } = useCoordinationAccess();
+  // /coordination needs Client Management; the worker portal does not (Q70), so it links there only while it is on
+  const { isModuleEnabled, isLoading: modulesLoading } = useTenantModules();
+  const coordinationOn = isModuleEnabled("client-management");
 
   // Find current employee record
   const {
@@ -1001,7 +1005,7 @@ export default function WorkerPortal() {
       </div>
     );
   }
-  if ((employeeQueryEnabled && employeePending) || (!currentEmployee && coordLoading)) {
+  if ((employeeQueryEnabled && employeePending) || (!currentEmployee && (coordLoading || modulesLoading))) {
     return (
       <div className="flex h-[60vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -1010,7 +1014,7 @@ export default function WorkerPortal() {
   }
 
   // Access Control: No employee record
-  if (!currentEmployee && (coordAccess?.active_assignments ?? 0) > 0) {
+  if (!currentEmployee && coordinationOn && (coordAccess?.active_assignments ?? 0) > 0) {
     return <Navigate to="/coordination" replace />;
   }
   if (!currentEmployee) {
@@ -1055,7 +1059,7 @@ export default function WorkerPortal() {
           {isAdmin && !isAdminPreview && (
             <a href="/dashboard" className="text-xs text-primary hover:underline">← Switch to admin view</a>
           )}
-          {(coordAccess?.active_assignments ?? 0) > 0 && (
+          {coordinationOn && (coordAccess?.active_assignments ?? 0) > 0 && (
             <Link to="/coordination" className="block text-sm font-medium text-primary hover:underline">
               Coordination — {coordAccess!.active_assignments} participant{coordAccess!.active_assignments === 1 ? "" : "s"} you coordinate →
             </Link>

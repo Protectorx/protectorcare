@@ -27,6 +27,7 @@ describe("the pay run through the server", () => {
       pay_date: "2026-07-12T02:00:00+00:00", pay_date_is_period_end: true, periods_per_year: 52,
       leave_not_paid: [{ employee_id: "e2", employee_name: "Bo", date: "2026-07-09", type: "annual", leave_request_id: "l1", reason: "casual" }],
       overlapping_runs: [{ id: "r1", run_number: "PAY-0003", status: "draft", period_start: "2026-07-06", period_end: "2026-07-12" }],
+      period_ended: false,
     }, error: null });
     const p = await previewPayrollRun("2026-07-06", "2026-07-12", "2026-07-15");
     expect(st.rpc).toHaveBeenCalledWith("preview_payroll_run", { _period_start: "2026-07-06", _period_end: "2026-07-12", _payment_date: "2026-07-15" });
@@ -35,6 +36,7 @@ describe("the pay run through the server", () => {
     expect(p.payDateIsPeriodEnd).toBe(true);
     expect(p.overlappingRuns[0].run_number).toBe("PAY-0003");
     expect(p.leaveNotPaid[0].reason).toBe("casual");
+    expect(p.periodEnded).toBe(false);
   });
 
   it("previews: reads each worker's travel, which the server has already put in the net (Q52)", async () => {
@@ -102,8 +104,32 @@ describe("the pay run through the server", () => {
   it("names every review reason the server gives", async () => {
     const { reviewReasonLabel } = await import("@/lib/payroll-server");
     for (const r of ["no_award_rate", "no_schads_level", "clock_times_undecided", "leave_no_schads_level", "leave_no_award_rate",
-                     "leave_no_ordinary_hours", "leave_held_by_other_draft", "leave_overlapping", "leave_dates_invalid"]) {
+                     "leave_no_ordinary_hours", "leave_held_by_other_draft", "leave_overlapping", "leave_dates_invalid", "no_check_out", "manual_entry_pending",
+                     "no_worked_hours", "sleepover_period_open"]) {
       expect(reviewReasonLabel(r)).not.toBe(r);
     }
+  });
+
+  it("fixes another worker's attendance and a sleepover period's end through the server, with the reason (Q65)", async () => {
+    const { fixAttendanceRecord, recordSleepoverPeriodEnd } = await import("@/lib/payroll-server");
+    st.rpc.mockResolvedValueOnce({ data: { id: "a1", action: "check_out", worked_hours: "8.00" }, error: null });
+    const r = await fixAttendanceRecord("care", "a1", "check_out", "Forgot to check out", "2026-12-27T06:00:00.000Z", null);
+    expect(st.rpc).toHaveBeenCalledWith("fix_attendance_record", {
+      _source: "care", _id: "a1", _action: "check_out", _reason: "Forgot to check out", _check_out: "2026-12-27T06:00:00.000Z", _worked_hours: null,
+    });
+    expect(r.workedHours).toBe(8);
+    st.rpc.mockResolvedValueOnce({ data: null, error: { message: "attendance_own_record: another manager fixes your own attendance" } });
+    await expect(fixAttendanceRecord("hr", "a2", "void", "Checked in by mistake")).rejects.toThrow("Another manager fixes your own attendance");
+    st.rpc.mockResolvedValueOnce({ data: { id: "p1" }, error: null });
+    await recordSleepoverPeriodEnd("p1", "2026-12-27T15:45:00.000Z", "Forgot to end it");
+    expect(st.rpc).toHaveBeenCalledWith("record_sleepover_period_end", { _period_id: "p1", _end_ts: "2026-12-27T15:45:00.000Z", _reason: "Forgot to end it" });
+  });
+
+  it("reads the typed check-out as the organisation's time, whatever the browser's zone (Q65)", async () => {
+    const { localInputToIso } = await import("@/components/payroll/AttendanceFixDialog");
+    expect(localInputToIso("2026-12-27T17:30", "Australia/Sydney")).toBe("2026-12-27T06:30:00.000Z"); // AEDT, +11
+    expect(localInputToIso("2026-07-01T09:00", "Australia/Sydney")).toBe("2026-06-30T23:00:00.000Z"); // AEST, +10
+    expect(localInputToIso("2026-12-27T17:30", "Australia/Perth")).toBe("2026-12-27T09:30:00.000Z");  // AWST, +8
+    expect(localInputToIso("", "Australia/Sydney")).toBeNull();
   });
 });

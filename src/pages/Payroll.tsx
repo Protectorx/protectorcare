@@ -4,8 +4,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { previewPayrollRun, generatePayrollRunOnServer, approvePayrollRunOnServer, markPayrollRunPaid, reviewReasonLabel, getPayrollApprovalPolicy, setPayrollSecondApprover, type PayrollPreview } from "@/lib/payroll-server";
-import { orgToday } from "@/lib/org-date";
+import { orgToday, getOrgTimeZone } from "@/lib/org-date";
 import { SchadsVerify } from "@/components/payroll/SchadsVerify";
+import { AttendanceFixDialog, type AttendanceFixTarget } from "@/components/payroll/AttendanceFixDialog";
 import { insertMutation } from "@/lib/migrate-mutation";
 import { logAuditAction } from "@/lib/audit-log";
 import { Button } from "@/components/ui/button";
@@ -207,6 +208,9 @@ export default function Payroll() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // Q65: the record a manager is fixing from the preview's review list
+  const [fixTarget, setFixTarget] = useState<AttendanceFixTarget | null>(null);
+
   // Dry run — compute every worker's pay WITHOUT saving anything, so the operator can review the diff
   // and sign off before a real run is created. Required before "Create payroll run" is enabled.
   const dryRunMutation = useMutation({
@@ -372,6 +376,11 @@ export default function Payroll() {
                     <p className="text-xs text-warning-emphasis">
                       Preview — nothing is saved yet; review before creating the run. Paid leave is the ordinary hours of each weekday (the worker's weekly hours ÷ 5, at most 7.6), with the 17.5% loading on annual leave; a public holiday inside leave is paid as a public holiday. Super is on ordinary-time earnings. The created run still needs approval by another manager or admin before anyone is paid.
                     </p>
+                    {!dryRunResult.periodEnded && (
+                      <p className="text-xs text-warning-emphasis" role="alert">
+                        This period has not ended yet (it ends at midnight after {genPeriodEnd}, the organisation's time). The run can be created once it has, so every shift in the period is paid.
+                      </p>
+                    )}
                     {dryRunResult.payDateIsPeriodEnd && (
                       <p className="text-xs text-muted-foreground" role="status">
                         No payment date set: the withholding schedules are chosen by the period's last day ({genPeriodEnd}) until the run is paid.
@@ -412,9 +421,20 @@ export default function Payroll() {
                                 {e.employeeName}
                                 {e.payNeedsReview.length > 0 && (
                                   <span className="block text-[11px] text-warning-emphasis">
-                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not paid — {[...new Set(e.payNeedsReview.map((x) => reviewReasonLabel(x.reason)))].join("; ")}
+                                    {(() => { const h = e.payNeedsReview.reduce((s, x) => s + x.hours, 0); return h > 0 ? `${h.toFixed(1)}h not paid` : "Not paid yet"; })()} — {[...new Set(e.payNeedsReview.map((x) => reviewReasonLabel(x.reason)))].join("; ")}
                                   </span>
                                 )}
+                                {/* Q65: a record the manager can close with its real time (or void), or a sleepover period's end */}
+                                {e.payNeedsReview.filter((x) => (x.attendance_id && x.source) || x.sleepover_period_id).map((x) => (
+                                  <button key={`${x.reason}-${x.attendance_id ?? x.sleepover_period_id}`} type="button"
+                                    className="block text-[11px] underline text-primary"
+                                    onClick={() => setFixTarget(x.sleepover_period_id
+                                      ? { kind: "sleepover", id: x.sleepover_period_id, label: `${e.employeeName}: sleepover on ${x.date}` }
+                                      : { kind: "attendance", source: x.source!, id: x.attendance_id!,
+                                          label: `${e.employeeName}: shift on ${x.date}${x.check_in ? `, checked in ${new Date(x.check_in).toLocaleString("en-AU", { timeZone: getOrgTimeZone() })}` : ""}` })}>
+                                    {x.sleepover_period_id ? `Record the end of ${x.date}'s active period` : `Fix ${x.date}'s shift (check-out or void)`}
+                                  </button>
+                                ))}
                                 {typeof e.breakdownJson?.tax_warning === "string" && (
                                   <span className="block text-[11px] text-warning-emphasis">Tax: {e.breakdownJson.tax_warning as string}</span>
                                 )}
@@ -448,9 +468,11 @@ export default function Payroll() {
                   </div>
                 )}
 
+                <AttendanceFixDialog target={fixTarget} onClose={() => setFixTarget(null)}
+                  onDone={() => { setFixTarget(null); dryRunMutation.mutate(); }} />
                 {/* Step 2: create the run (draft) — only after reviewing the dry run. Still needs approval before pay. */}
                 <Button className="w-full" onClick={() => generateRun.mutate()}
-                  disabled={!dryRunResult || dryRunResult.entries.length === 0 || generateRun.isPending
+                  disabled={!dryRunResult || dryRunResult.entries.length === 0 || !dryRunResult.periodEnded || generateRun.isPending
                     || (dryRunResult.overlappingRuns.length > 0 && !replaceDraft)}>
                   {generateRun.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                   Create payroll run (draft — needs approval before pay)

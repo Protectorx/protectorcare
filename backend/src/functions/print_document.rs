@@ -13,8 +13,9 @@
 //! - The caller's organisation is their profile's (403 `no_tenant` without one: portal and family logins, as
 //!   before), and only its records are printed.
 //! - Each record and its related rows are read under the row-level policies: staff (`manager`, `company_admin`,
-//!   `platform_admin`) and other members of the organisation read invoices, care plans, client profiles and client
-//!   documents; a support worker (a member with an employee record) only the incidents they reported or are
+//!   `platform_admin`) and other members of the organisation read invoices, client profiles and client documents;
+//!   a care plan only whoever may read its participant (since Q72, `care_plans_select`: staff, office readers,
+//!   auditors, the participant's coordinator, a worker who cares for them); a support worker (a member with an employee record) only the incidents they reported or are
 //!   assigned to, their own shifts (with their own attendance) and their own compliance rows, and (since Q23,
 //!   `clients_select`) only the participants they care for: a record of another participant prints without the
 //!   participant block. Staff, office readers and auditors read every participant, a coordinator their own. The

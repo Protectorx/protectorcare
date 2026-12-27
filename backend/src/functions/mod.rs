@@ -205,6 +205,16 @@ pub(crate) async fn tenant_writable(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Option<uuid::Uuid>,
 ) -> Result<(), FnError> {
+    tenant_writable_saying(tx, tenant, READ_ONLY_MESSAGE).await
+}
+
+/// `tenant_writable`, with the message for a caller who is not one of the organisation's own (a member of the
+/// public, a subcontractor filing into a participant's record).
+pub(crate) async fn tenant_writable_saying(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Option<uuid::Uuid>,
+    message: &str,
+) -> Result<(), FnError> {
     let Some(tenant) = tenant else {
         return Ok(());
     };
@@ -216,7 +226,7 @@ pub(crate) async fn tenant_writable(
         Ok(Some(true)) => Ok(()),
         Ok(_) => Err(FnError::with_body(
             StatusCode::FORBIDDEN,
-            json!({ "error": "organisation_read_only", "message": READ_ONLY_MESSAGE }),
+            json!({ "error": "organisation_read_only", "message": message }),
         )),
         Err(e) => {
             tracing::error!(error = %e, tenant = %tenant, "the organisation's access could not be checked");

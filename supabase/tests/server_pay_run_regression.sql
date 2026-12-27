@@ -27,6 +27,17 @@
 --   E  SEC6's payroll gate (SEC7E): an organisation that may not use payroll now (switched off, not in its plan, or
 --      expired) gets module_not_enabled from every pay-run function (discarding a draft included), and the super
 --      batch's helper no status
+--   Q  Q53: a run is generated and approved only once its period has ended where the organisation is (the preview still
+--      works it out, and says so); a shift with no check-out is listed for review on its worker's entry, never dropped,
+--      so the run is not approved until the check-out is recorded and the run generated again
+--   W  Q54: the bills a run books come to the money paid out: the wage bill the net pay (a travel claim on a line of its
+--      own), the PAYG bill the PAYG, the super bill the guarantee and the sacrifice on lines of their own; together the
+--      gross plus the guarantee; each bill's total its lines'; a correction writes a draft bill again
+--   F  Q65: a manager (not for their own record, with a reason, audited) records the real check-out of another worker's
+--      open record, or one closed with no hours, care or HR, or voids it; a sleepover period's end; an HR check-out more
+--      than 16 hours after the check-in is refused; the pay run lists a closed record with no hours and an open sleepover
+--      period for review, naming the record; a manual entry inside a run that is no longer a draft is not approved;
+--      (Q65B) a sleepover period's end is capped at the shift's end and refused over another period on the shift
 
 \set ON_ERROR_STOP on
 begin;
@@ -59,7 +70,7 @@ declare
   v_emp_u uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid(); v_other uuid := gen_random_uuid();
   v_e1 uuid; v_e0 uuid; v_ea uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date; v_plan date;
   v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_km_amt numeric; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
-  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int;
+  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int; v_q0 date; v_run6 uuid; v_run7 uuid; v_w0 date; v_sac numeric; v_f0 date; v_a1 uuid; v_a2 uuid; v_a3 uuid; v_a4 uuid; v_a5 uuid; v_sp uuid; v_me uuid;
   fails text := '';
 begin
   -- ---- fixtures (as the owner) ----------------------------------------------------------------------------------
@@ -72,8 +83,9 @@ begin
   on conflict (tenant_id, module_id) do update set is_enabled = true;
   v_tz := public.tenant_tz(v_t);
   v_today := (now() at time zone v_tz)::date;
-  -- the fortnight that ended the Sunday before last (Monday v_p0 to Sunday v_p1), and the next one after it
-  v_p0 := date_trunc('week', v_today)::date - 14;
+  -- the fortnight that ended three Sundays ago (Monday v_p0 to Sunday v_p1), and the next one after it, which ended last
+  -- Sunday (a run is generated only once its period has ended, Q53)
+  v_p0 := date_trunc('week', v_today)::date - 28;
   v_p1 := v_p0 + 13;
   -- the replacement run's planned pay day: the period's last day, so marking it paid today moves its dates (M2); on
   -- the few days a year when that would cross a change of schedules or income year, today
@@ -150,7 +162,8 @@ begin
   r := public.preview_payroll_run(v_p0, v_p1);
   perform pg_temp.as_owner();
   select count(*) into v_n from public.payroll_runs where tenant_id = v_t and run_number <> 'PAY-0041';
-  if v_n <> 0 or jsonb_array_length(r->'entries') is distinct from 2 or (r->>'pay_date_is_period_end')::boolean is distinct from true then
+  if v_n <> 0 or jsonb_array_length(r->'entries') is distinct from 2 or (r->>'pay_date_is_period_end')::boolean is distinct from true
+     or (r->>'period_ended')::boolean is distinct from true then
     fails := fails || coalesce(format('[P1 preview: %s runs, %s] ', v_n, r - 'entries'), '[P1 failure (message had a NULL part)]');
   end if;
   v_txt := pg_temp.try_as(v_emp_u, format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1));
@@ -321,6 +334,18 @@ begin
      or (select count(*) from public.audit_logs where entity_id = v_run2 and action = 'payroll_run_approved' and user_id = v_mgr2) <> 1 then
     fails := fails || coalesce(format('[A4 approval: %s] ', r), '[A4 failure (message had a NULL part)]');
   end if;
+  -- Q54: the wage bill is the net pay, the travel claim on a line of its own; each bill's total is its lines'
+  if (select i.total from public.invoices i where i.source_id = v_run2 and i.source_type = 'payroll') is distinct from (select total_net from public.payroll_runs where id = v_run2)
+     or (select i.total from public.invoices i where i.source_id = v_run2 and i.source_type = 'payroll_tax') is distinct from (select total_tax from public.payroll_runs where id = v_run2)
+     or (select i.total from public.invoices i where i.source_id = v_run2 and i.source_type = 'payroll_super') is distinct from (select total_super from public.payroll_runs where id = v_run2)
+     or exists (select 1 from public.invoices i where i.source_id = v_run2
+                  and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id))
+     or (select count(*) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+          where i.source_id = v_run2 and i.source_type = 'payroll' and l.sort_order = 2 and l.subtotal = round(v_km_amt, 2) and l.quantity = 1
+            and l.unit_price = round(v_km_amt, 2) and l.gst_treatment = 'out_of_scope') <> 1 then
+    fails := fails || coalesce(format('[A4b the bills are not the money paid out: %s] ', (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total))
+              from public.invoices i where i.source_id = v_run2)), '[A4b failure (message had a NULL part)]');
+  end if;
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run2));
   if v_txt not like 'PAYROLL_LOCKED%' then fails := fails || coalesce('[A5 approved twice: ' || v_txt || '] ', '[A5 failure (message had a NULL part)]'); end if;
   -- the review refusal counts every flag, even one without a reason
@@ -379,17 +404,15 @@ begin
   -- the other has no payment date, and its period ended in an earlier income year than today: the date is needed first
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_jun2));
   if v_txt not like 'payroll_payment_date_needed%' then fails := fails || coalesce('[S5 no payment date across the year: ' || v_txt || '] ', '[S5 failure (message had a NULL part)]'); end if;
-  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_c, v_e1, '2027-06-15', '09:00', '13:00', 'scheduled') returning id into v_s;
-  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
-  values (v_t, v_c, v_e1, v_s, ('2027-06-15'::date + time '09:00') at time zone v_tz, ('2027-06-15'::date + time '13:00') at time zone v_tz, 4);
-  perform pg_temp.as_login(v_mgr1);
-  v_run5 := (public.generate_payroll_run('2027-06-14', '2027-06-27')->>'run_id')::uuid;
-  perform pg_temp.as_owner();
+  -- (a draft written past the server: generate refuses a period that has not ended, Q53; the year-end rule is checked
+  -- before that)
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, created_by)
+  values (v_t, 'PAY-0970', '2027-06-14', '2027-06-27', 'draft', v_mgr1) returning id into v_run5;
+  perform set_config('session_replication_role', 'origin', true);
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run5));
   if v_txt not like 'payroll_payment_date_needed%' then fails := fails || coalesce('[S5b a period ending near 30 June without a payment date: ' || v_txt || '] ', '[S5b failure (message had a NULL part)]'); end if;
-  v_txt := pg_temp.try_as(v_mgr1, format('select public.discard_payroll_run_draft(%L, %L)', v_run5, 'generated only to test the year-end rule'));
-  if v_txt <> '' then fails := fails || coalesce('[S5b the year-end draft could not be discarded: ' || v_txt || '] ', '[S5b failure (message had a NULL part)]'); end if;
+  delete from public.payroll_runs where id = v_run5;
 
   -- ==============================================================================================================
   -- M: mark paid, notes
@@ -449,7 +472,7 @@ begin
   v_txt := pg_temp.try_as(v_admin, format('select public.approve_payroll_run(%L)', v_run3));
   if v_txt not like 'approver_corrected_run%' then fails := fails || coalesce('[A7 the corrector approved: ' || v_txt || '] ', '[A7 failure (message had a NULL part)]'); end if;
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run3));
-  if v_txt not like 'PAYROLL_NEEDS_REVIEW: run PAY-0047 needs review before it is approved: worked hours of a worker with no SCHADS classification%' then
+  if v_txt not like 'PAYROLL_NEEDS_REVIEW: run PAY-0046 needs review before it is approved: worked hours of a worker with no SCHADS classification%' then
     fails := fails || coalesce('[A6 the review refusal: ' || v_txt || '] ', '[A6 failure (message had a NULL part)]');
   end if;
   -- corrections are folded by generate only
@@ -587,6 +610,398 @@ begin
   end if;
 
   -- ==============================================================================================================
+  -- Q: Q53. Only once the period has ended; a shift with no check-out is listed for review, never dropped
+  -- ==============================================================================================================
+  -- Q1 a period ending in five days: the preview works it out and says it has not ended; generate refuses it
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_today - 1, '09:00', '10:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ((v_today - 1) + time '09:00') at time zone v_tz, ((v_today - 1) + time '10:00') at time zone v_tz, 1);
+  perform pg_temp.as_login(v_mgr1);
+  r := public.preview_payroll_run(v_today - 1, v_today + 5);
+  perform pg_temp.as_owner();
+  if (r->>'period_ended')::boolean is distinct from false or jsonb_array_length(r->'entries') < 1 then
+    fails := fails || coalesce(format('[Q1 the preview of a period not ended: %s] ', r - 'entries'), '[Q1 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L)', v_today - 1, v_today + 5));
+  if v_txt not like 'payroll_period_not_ended: the period%' then
+    fails := fails || coalesce('[Q1 generated before the period ended: ' || v_txt || '] ', '[Q1 failure (message had a NULL part)]');
+  end if;
+  -- (the period ends at midnight after its last day, the organisation's time: a period ending today has not ended)
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L)', v_today - 1, v_today));
+  if v_txt not like 'payroll_period_not_ended%' then
+    fails := fails || coalesce('[Q1 generated on the period''s last day: ' || v_txt || '] ', '[Q1 failure (message had a NULL part)]');
+  end if;
+  delete from public.client_attendance where shift_id = v_s;
+  -- Q2 a draft of a period not ended (written past the server, as before this rule): approval refuses it
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, created_by, payment_date)
+  values (v_t, 'PAY-0980', v_today, v_today + 6, 'draft', v_mgr1, v_today + 6) returning id into v_run6;
+  perform set_config('session_replication_role', 'origin', true);
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
+  if v_txt not like 'payroll_period_not_ended: run PAY-0980%' then
+    fails := fails || coalesce('[Q2 approved before the period ended: ' || v_txt || '] ', '[Q2 failure (message had a NULL part)]');
+  end if;
+  delete from public.payroll_runs where id = v_run6;
+  -- Q3 an ended fortnight in which the worker's only shift has no check-out, and the admin has a closed shift and an HR
+  -- attendance with no check-out: the worker is on the run, paid nothing; both open records are listed for review; the
+  -- run cannot be approved
+  v_q0 := v_p0 - 14;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_q0 + 2, '09:00', '17:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  values (v_t, v_c, v_e1, v_s, ((v_q0 + 2) + time '09:00') at time zone v_tz);
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_ea, v_q0 + 3, '18:00', '21:00', 'scheduled') returning id into v_pe;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_ea, v_pe, ((v_q0 + 3) + time '18:00') at time zone v_tz, ((v_q0 + 3) + time '21:00') at time zone v_tz, 3);
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_ea, ((v_q0 + 5) + time '09:00') at time zone v_tz);
+  -- and a manual time entry still waiting for a manager, for the worker with no classification earlier (classified now)
+  insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, status)
+  values (v_t, v_e0, v_q0 + 6, '09:00', '12:00', 3, 'pending');
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_q0, v_q0 + 13, v_today);
+  r := public.generate_payroll_run(v_q0, v_q0 + 13, v_today);
+  perform pg_temp.as_owner();
+  v_run6 := (r->>'run_id')::uuid;
+  if (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+       where x->>'employee_id' = v_e1::text and (x->>'gross_pay')::numeric = 0 and (x->>'total_hours')::numeric = 0
+         and y->>'reason' = 'no_check_out' and y->>'shift_id' = v_s::text and y->>'date' = to_char(v_q0 + 2, 'YYYY-MM-DD')) <> 1
+     or (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+          where x->>'employee_id' = v_ea::text and y->>'reason' = 'no_check_out' and y->>'shift_id' is null
+            and y->>'date' = to_char(v_q0 + 5, 'YYYY-MM-DD')) <> 1
+     or (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+          where x->>'employee_id' = v_e0::text and y->>'reason' = 'manual_entry_pending' and (y->>'hours')::numeric = 3
+            and y->>'date' = to_char(v_q0 + 6, 'YYYY-MM-DD')) <> 1
+     or (c->>'period_ended')::boolean is distinct from true or (r->>'needs_review')::int is distinct from 3
+     or (select count(*) from public.payroll_entries where payroll_run_id = v_run6 and employee_id = v_e1
+           and breakdown_json->'pay_needs_review'->0->>'reason' = 'no_check_out') <> 1 then
+    fails := fails || coalesce(format('[Q3 the open shift was not listed for review: %s; %s] ', c->'entries', r), '[Q3 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
+  if v_txt not like 'PAYROLL_NEEDS_REVIEW: run % needs review before it is approved: %a shift with no check-out recorded%'
+     or v_txt not like '%a manual time entry waiting for a manager''s decision%' then
+    fails := fails || coalesce('[Q3 a run with an open shift: ' || v_txt || '] ', '[Q3 failure (message had a NULL part)]');
+  end if;
+  -- Q4 the check-out recorded: the draft is stale; generated again, the shift is paid and the run approved
+  update public.client_attendance set check_out = check_in + interval '8 hours', worked_hours = 8 where shift_id = v_s;
+  update public.attendances set check_out = check_in + interval '2 hours', worked_hours = 2 where tenant_id = v_t and employee_id = v_ea and check_out is null;
+  update public.timesheet_manual_entries set status = 'declined', reviewed_by = v_mgr2, reviewed_at = now() where tenant_id = v_t and employee_id = v_e0;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
+  if v_txt not like 'payroll_run_stale: run %SPR Worker%' then
+    fails := fails || coalesce('[Q4 the check-out recorded after the run was generated: ' || v_txt || '] ', '[Q4 failure (message had a NULL part)]');
+  end if;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.generate_payroll_run(v_q0, v_q0 + 13, v_today, v_run6);
+  perform pg_temp.as_owner();
+  v_run7 := (r->>'run_id')::uuid;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run7));
+  if v_txt <> '' or (r->>'needs_review')::int is distinct from 0
+     or (select count(*) from public.payroll_entries where payroll_run_id = v_run7 and employee_id = v_e1 and total_hours = 8 and gross_pay > 0
+           and jsonb_typeof(breakdown_json->'pay_needs_review') is null) <> 1 then
+    fails := fails || coalesce(format('[Q4 generated again with the check-out (%s): %s] ', v_txt, r), '[Q4 failure (message had a NULL part)]');
+  end if;
+
+  -- ==============================================================================================================
+  -- W: Q54. A run with salary sacrifice: the bills come to the gross plus the guarantee; a correction writes them again
+  -- ==============================================================================================================
+  v_w0 := v_q0 - 14;
+  update public.employees set voluntary_super_pct = 10 where id = v_e1;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_w0 + 1, '09:00', '17:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ((v_w0 + 1) + time '09:00') at time zone v_tz, ((v_w0 + 1) + time '17:00') at time zone v_tz, 8);
+  perform pg_temp.as_login(v_mgr1);
+  r := public.generate_payroll_run(v_w0, v_w0 + 13, v_today);
+  perform pg_temp.as_owner();
+  v_run6 := (r->>'run_id')::uuid;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
+  select sum(salary_sacrifice_amount) into v_sac from public.super_records where payroll_run_id = v_run6;
+  if v_txt <> '' or coalesce(v_sac, 0) <= 0 then
+    fails := fails || coalesce(format('[W1 the run with salary sacrifice (%s, sacrifice %s): %s] ', v_txt, v_sac, r), '[W1 failure (message had a NULL part)]');
+  end if;
+  -- W1 net + PAYG + super, which is the gross plus the guarantee: the PAYG and the sacrifice are not booked twice
+  if (select sum(i.total) from public.invoices i where i.source_id = v_run6 and i.deleted_at is null)
+       is distinct from (select total_net + total_tax + total_super from public.payroll_runs where id = v_run6)
+     or (select sum(i.total) from public.invoices i where i.source_id = v_run6 and i.deleted_at is null)
+       is distinct from (select total_gross + total_super - v_sac from public.payroll_runs where id = v_run6)
+     or (select i.total from public.invoices i where i.source_id = v_run6 and i.source_type = 'payroll') is distinct from (select total_net from public.payroll_runs where id = v_run6) then
+    fails := fails || coalesce(format('[W1 the bills (%s) are not the money paid out (%s)] ',
+              (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total)) from public.invoices i where i.source_id = v_run6),
+              (select to_jsonb(pr) - 'notes' from public.payroll_runs pr where pr.id = v_run6)), '[W1 failure (message had a NULL part)]');
+  end if;
+  -- W2 the lines: the super bill's guarantee and sacrifice; the wages-expense lines come to the gross; each total its lines'
+  if (select count(*) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+       where i.source_id = v_run6 and i.source_type = 'payroll_super'
+         and ((l.sort_order = 2 and l.subtotal = v_sac) or (l.sort_order = 1 and l.subtotal = (select total_super from public.payroll_runs where id = v_run6) - v_sac))) <> 2
+     or (select sum(l.subtotal) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+          where i.source_id = v_run6 and ((i.source_type = 'payroll' and l.sort_order = 1) or i.source_type = 'payroll_tax'
+                                          or (i.source_type = 'payroll_super' and l.sort_order = 2)))
+        is distinct from (select total_gross from public.payroll_runs where id = v_run6)
+     or exists (select 1 from public.invoices i where i.source_id = v_run6
+                  and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id)) then
+    fails := fails || coalesce(format('[W2 the bills'' lines: %s] ', (select jsonb_agg(jsonb_build_object('t', i.source_type, 'o', l.sort_order, 'a', l.subtotal) order by i.source_type, l.sort_order)
+              from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id where i.source_id = v_run6)), '[W2 failure (message had a NULL part)]');
+  end if;
+  -- W3 a correction of the approved run: the draft wage bill is the corrected net pay, its line written again
+  select id into v_pe from public.payroll_entries where payroll_run_id = v_run6 and employee_id = v_e1;
+  v_txt := pg_temp.try_as(v_admin, format('select public.correct_payroll_entry(%L, %L, %s, %s, %s, %s)', v_pe, 'An hour missed on the shift',
+             (select gross_pay + 36.22 from public.payroll_entries where id = v_pe), (select tax_amount from public.payroll_entries where id = v_pe),
+             (select super_amount from public.payroll_entries where id = v_pe), (select net_pay + 36.22 from public.payroll_entries where id = v_pe)));
+  if v_txt <> ''
+     or (select i.total from public.invoices i where i.source_id = v_run6 and i.source_type = 'payroll') is distinct from (select total_net from public.payroll_runs where id = v_run6)
+     or (select l.subtotal from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+          where i.source_id = v_run6 and i.source_type = 'payroll' and l.sort_order = 1) is distinct from (select total_net from public.payroll_runs where id = v_run6)
+     or exists (select 1 from public.invoices i where i.source_id = v_run6
+                  and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id)) then
+    fails := fails || coalesce(format('[W3 the correction''s bills (%s): %s] ', v_txt,
+              (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total)) from public.invoices i where i.source_id = v_run6)), '[W3 failure (message had a NULL part)]');
+  end if;
+  -- W4 the wage bill issued, a further correction leaves it and reports it, expecting the corrected net pay
+  update public.invoices set status = 'sent' where source_id = v_run6 and source_type = 'payroll';
+  v_txt := pg_temp.try_as(v_admin, format('select public.correct_payroll_entry(%L, %L, %s, %s, %s, %s)', v_pe, 'Another hour missed',
+             (select gross_pay + 36.22 from public.payroll_entries where id = v_pe), (select tax_amount from public.payroll_entries where id = v_pe),
+             (select super_amount from public.payroll_entries where id = v_pe), (select net_pay + 36.22 from public.payroll_entries where id = v_pe)));
+  if v_txt <> ''
+     or (select count(*) from public.payroll_entry_corrections pc, jsonb_array_elements(pc.bill_warnings) b
+          where pc.payroll_entry_id = v_pe and pc.reason = 'Another hour missed' and b->>'bill_type' = 'payroll' and b->>'problem' = 'not_draft'
+            and (b->>'expected_total')::numeric = (select total_net from public.payroll_runs where id = v_run6)) <> 1 then
+    fails := fails || coalesce(format('[W4 an issued wage bill''s report (%s): %s] ', v_txt,
+              (select bill_warnings from public.payroll_entry_corrections where payroll_entry_id = v_pe and reason = 'Another hour missed')), '[W4 failure (message had a NULL part)]');
+  end if;
+  update public.employees set voluntary_super_pct = 0 where id = v_e1;
+
+  -- ==============================================================================================================
+  -- F: Q65. Fixing a record that cannot be paid as it stands
+  -- ==============================================================================================================
+  v_f0 := v_w0 - 14;
+  -- a care record left open (an 8-hour rostered shift), an HR record left open, and the admin's own open HR record
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_f0 + 1, '09:00', '17:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  values (v_t, v_c, v_e1, v_s, ((v_f0 + 1) + time '09:00') at time zone v_tz) returning id into v_a1;
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_e0, ((v_f0 + 2) + time '09:00') at time zone v_tz) returning id into v_a2;
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_ea, ((v_f0 + 2) + time '09:00') at time zone v_tz) returning id into v_a3;
+  for v_n, v_txt, v_err_text in
+    select x.i, x.q, x.want from (values
+      (1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'hr', v_a3, 'check_out', 'Forgot to check out', ((v_f0 + 2) + time '17:00') at time zone v_tz), 'attendance_own_record%'),
+      (2, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'oops', ((v_f0 + 1) + time '17:00') at time zone v_tz), 'attendance_fix_reason_required%'),
+      (3, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', now() + interval '1 hour'), 'attendance_check_out_invalid%'),
+      (4, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'hr', v_a2, 'check_out', 'Forgot to check out', ((v_f0 + 2) + time '09:00') at time zone v_tz + interval '20 hours'), 'attendance_too_long%'),
+      (5, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '08:00') at time zone v_tz), 'attendance_check_out_invalid%'),
+      (6, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '17:00') at time zone v_tz), 'auditor_read_only%'),
+      (7, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '17:00') at time zone v_tz), 'attendance record not found'),
+      (8, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'hr', v_a2, 'check_out', 'Forgot to check out', ((v_f0 + 2) + time '09:00') at time zone v_tz + interval '25 hours', 20), 'attendance_too_long%')
+    ) as x(i, q, want)
+  loop
+    v_txt := pg_temp.try_as(CASE v_n WHEN 1 THEN v_admin WHEN 6 THEN v_aud WHEN 7 THEN v_other ELSE v_mgr1 END, v_txt) || ' <want ' || v_err_text || '>';
+    if split_part(v_txt, ' <want ', 1) not like v_err_text then
+      fails := fails || coalesce(format('[F1 %s a fix that should be refused: %s] ', v_n, v_txt), '[F1 failure (message had a NULL part)]');
+    end if;
+  end loop;
+  -- the worker cannot fix it, whatever the time
+  v_txt := pg_temp.try_as(v_emp_u, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '17:00') at time zone v_tz));
+  if v_txt not like 'forbidden%' then fails := fails || coalesce('[F1 the worker fixed attendance: ' || v_txt || '] ', '[F1 failure (message had a NULL part)]'); end if;
+  -- the manager records 10 hours on the 8-hour shift: the roster cap pays 8 (the 10 kept as recorded); audited with the reason
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out; confirmed with her', ((v_f0 + 1) + time '19:00') at time zone v_tz));
+  if v_txt <> ''
+     or (select count(*) from public.client_attendance where id = v_a1 and check_out = ((v_f0 + 1) + time '19:00') at time zone v_tz and worked_hours = 8 and recorded_hours = 10) <> 1
+     or (select count(*) from public.audit_logs where entity_id = v_a1 and action = 'attendance_check_out_recorded' and user_id = v_mgr1
+           and new_data->>'reason' = 'Forgot to check out; confirmed with her' and old_data->>'check_out' is null) <> 1 then
+    fails := fails || coalesce(format('[F2 the care check-out (%s): %s] ', v_txt, (select to_jsonb(a) - 'notes' from public.client_attendance a where a.id = v_a1)), '[F2 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'void', 'Entered twice by mistake', null));
+  if v_txt not like 'attendance_fix_not_needed%' then fails := fails || coalesce('[F2 a record with hours was fixed again: ' || v_txt || '] ', '[F2 failure (message had a NULL part)]'); end if;
+  -- the HR record: the real time, with the hours given
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'hr', v_a2, 'check_out', 'Forgot to check out', ((v_f0 + 2) + time '17:00') at time zone v_tz, 7.5));
+  if v_txt <> '' or (select worked_hours from public.attendances where id = v_a2) is distinct from 7.5 then
+    fails := fails || coalesce('[F3 the HR check-out: ' || v_txt || '] ', '[F3 failure (message had a NULL part)]');
+  end if;
+  -- F4 an HR check-out more than 16 hours after the check-in, written directly, is refused (the admin's own record is
+  -- then voided by another manager)
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.attendances set check_out = check_in + interval %L, worked_hours = 500 where id = %L', '21 days', v_a3));
+  if v_txt not like 'attendance_too_long%' then fails := fails || coalesce('[F4 a 21-day HR check-out: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]'); end if;
+  -- a longer HR day, by a manager stating the hours (up to 24 hours)
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_e0, ((v_f0 + 3) + time '06:00') at time zone v_tz) returning id into v_a5;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'hr', v_a5, 'check_out', 'A double shift, confirmed', ((v_f0 + 3) + time '06:00') at time zone v_tz + interval '20 hours', 18));
+  if v_txt <> '' or (select worked_hours from public.attendances where id = v_a5) is distinct from 18 then
+    fails := fails || coalesce('[F4 a 20-hour HR day with the hours stated: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]');
+  end if;
+  -- a care record with no shift has no roster to cap it: the same limit; a locked one is not voided
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (v_t, v_c, v_e0, ((v_f0 + 7) + time '09:00') at time zone v_tz) returning id into v_a5;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a5, 'check_out', 'Forgot to check out', ((v_f0 + 7) + time '09:00') at time zone v_tz + interval '30 days'));
+  if v_txt not like 'attendance_too_long%' then fails := fails || coalesce('[F4 a 30-day care record with no shift: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]'); end if;
+  update public.client_attendance set is_locked = true where id = v_a5;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L)', 'care', v_a5, 'void', 'Entered by mistake'));
+  if v_txt not like 'attendance_locked%' then fails := fails || coalesce('[F4 a locked record voided: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]'); end if;
+  delete from public.client_attendance where id = v_a5;
+  -- a record inside a paid run's window: fixed, and the answer names the run whose entry is corrected for it
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (v_t, v_c, v_e1, ((v_p0 + 4) + time '07:00') at time zone v_tz) returning id into v_a5;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.fix_attendance_record('care', v_a5, 'check_out', 'Forgot to check out', ((v_p0 + 4) + time '08:00') at time zone v_tz);
+  perform pg_temp.as_owner();
+  if r->>'in_closed_run' is distinct from 'PAY-0043 (paid)' then fails := fails || coalesce(format('[F4 a fix inside a paid run: %s] ', r), '[F4 failure (message had a NULL part)]'); end if;
+  delete from public.client_attendance where id = v_a5;
+  -- a void there says nothing (that record was never paid); a sleepover period ended there names the run
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (v_t, v_c, v_e1, ((v_p0 + 4) + time '07:00') at time zone v_tz) returning id into v_a5;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_p0 + 4, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_p0 + 5) + time '01:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.fix_attendance_record('care', v_a5, 'void', 'Checked in by mistake');
+  c := public.record_sleepover_period_end(v_sp, ((v_p0 + 5) + time '01:30') at time zone v_tz, 'Forgot to end it');
+  perform pg_temp.as_owner();
+  if r->>'in_closed_run' is not null or c->>'in_closed_run' is distinct from 'PAY-0043 (paid)' then
+    fails := fails || coalesce(format('[F4 the closed-run note on a void (%s) or a sleepover end (%s)] ', r, c), '[F4 failure (message had a NULL part)]');
+  end if;
+  -- a draft run's window is not closed: a fix there says nothing (the draft is generated again)
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, covered_from, covered_to)
+  values (v_t, 'PAY-0990', '2025-01-06', '2025-01-19', 'draft', '2025-01-05 13:00+00', '2025-01-19 13:00+00') returning id into v_run3;
+  perform set_config('session_replication_role', 'origin', true);
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_e0, '2025-01-08 22:00+00') returning id into v_a5;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.fix_attendance_record('hr', v_a5, 'check_out', 'Forgot to check out', '2025-01-09 06:00+00');
+  perform pg_temp.as_owner();
+  if r->>'in_closed_run' is not null then fails := fails || coalesce(format('[F4 a draft run''s window called closed: %s] ', r), '[F4 failure (message had a NULL part)]'); end if;
+  delete from public.payroll_runs where id = v_run3;
+  -- the new audit actions are the server's: a login cannot write one
+  v_txt := pg_temp.try_as(v_mgr1, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, %L, %L, %L)', v_t, v_mgr1, 'attendance_voided', 'attendance', v_a3));
+  if v_txt = '' then fails := fails || coalesce('[F4 a login forged an attendance_voided audit row] ', '[F4 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L)', 'hr', v_a3, 'void', 'Checked in by mistake'));
+  if v_txt <> '' or exists (select 1 from public.attendances where id = v_a3)
+     or (select count(*) from public.audit_logs where entity_id = v_a3 and action = 'attendance_voided' and old_data->>'id' = v_a3::text) <> 1 then
+    fails := fails || coalesce('[F4 the void: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]');
+  end if;
+  -- F5 the pay run lists a closed record with no hours and a sleepover night with an open active period, naming them
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_ea, v_f0 + 4, '09:00', '12:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out)
+  values (v_t, v_c, v_ea, v_s, ((v_f0 + 4) + time '09:00') at time zone v_tz, ((v_f0 + 4) + time '12:00') at time zone v_tz) returning id into v_a4;
+  update public.client_attendance set worked_hours = null where id = v_a4;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 5, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ((v_f0 + 5) + time '22:00') at time zone v_tz, ((v_f0 + 6) + time '07:00') at time zone v_tz, 9);
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 6) + time '02:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_f0, v_f0 + 13, v_today);
+  perform pg_temp.as_owner();
+  if (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+       where x->>'employee_id' = v_ea::text and y->>'reason' = 'no_worked_hours' and y->>'attendance_id' = v_a4::text and y->>'source' = 'care') <> 1
+     or (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+          where x->>'employee_id' = v_e1::text and y->>'reason' = 'sleepover_period_open' and y->>'sleepover_period_id' = v_sp::text) <> 1 then
+    fails := fails || coalesce(format('[F5 the records with missing time were not listed: %s] ', c->'entries'), '[F5 failure (message had a NULL part)]');
+  end if;
+  -- fixed: the period's end (not by the worker), the record's hours; then nothing is listed
+  v_txt := pg_temp.try_as(v_emp_u, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '02:45') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'forbidden%' then fails := fails || coalesce('[F5 the worker ended a period: ' || v_txt || '] ', '[F5 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '02:45') at time zone v_tz, 'Forgot to end it; confirmed'));
+  v_err_text := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'care', v_a4, 'check_out', 'Hours were not recorded', ((v_f0 + 4) + time '12:00') at time zone v_tz, 3));
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_f0, v_f0 + 13, v_today);
+  perform pg_temp.as_owner();
+  if v_txt <> '' or v_err_text <> '' or (select end_ts from public.sleepover_periods where id = v_sp) is distinct from ((v_f0 + 6) + time '02:45') at time zone v_tz
+     or exists (select 1 from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y)
+     or (select count(*) from public.audit_logs where entity_id = v_sp and action = 'sleepover_period_end_recorded') <> 1 then
+    fails := fails || coalesce(format('[F5 fixed (%s / %s), still listed: %s] ', v_txt, v_err_text, c->'entries'), '[F5 failure (message had a NULL part)]');
+  end if;
+  -- F7 Q65B: a manager's end of a sleepover period stays within the shift, and overlaps no other period on it
+  -- (a) an end after the shift's end (07:00) is recorded at the shift's end
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 8, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 9) + time '05:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.record_sleepover_period_end(v_sp, ((v_f0 + 9) + time '16:00') at time zone v_tz, 'Forgot to end it');
+  perform pg_temp.as_owner();
+  if (r->>'end_ts')::timestamptz is distinct from ((v_f0 + 9) + time '07:00') at time zone v_tz
+     or (select end_ts from public.sleepover_periods where id = v_sp) is distinct from ((v_f0 + 9) + time '07:00') at time zone v_tz then
+    fails := fails || coalesce(format('[F7a an end after the shift was not capped at its end: %s] ', r), '[F7a failure (message had a NULL part)]');
+  end if;
+  -- (b) an end that overlaps an open period on the shift is refused
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 9) + time '04:00') at time zone v_tz) returning id into v_sp;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 9) + time '04:20') at time zone v_tz);
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 9) + time '04:30') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'sleepover_period_overlaps%: end it no later than %04:20%' then fails := fails || coalesce('[F7b an end over an open period: ' || v_txt || '] ', '[F7b failure (message had a NULL part)]'); end if;
+  -- (c) and one that overlaps a closed period; an end before it is recorded
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 10, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '01:00') at time zone v_tz) returning id into v_sp;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts, end_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '01:30') at time zone v_tz, ((v_f0 + 11) + time '02:30') at time zone v_tz);
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '02:00') at time zone v_tz, 'Forgot to end it'));
+  v_err_text := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '01:20') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'sleepover_period_overlaps%' or v_err_text <> '' then
+    fails := fails || coalesce(format('[F7c an end over a closed period (%s), one before it (%s)] ', v_txt, v_err_text), '[F7c failure (message had a NULL part)]');
+  end if;
+  -- (d) a stale open period that a closed correction already covers cannot be closed: its time is not paid twice
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts, end_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '03:00') at time zone v_tz, ((v_f0 + 11) + time '04:30') at time zone v_tz);
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '03:30') at time zone v_tz) returning id into v_sp;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '03:45') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'sleepover_period_overlaps%' or (select end_ts from public.sleepover_periods where id = v_sp) is not null then
+    fails := fails || coalesce('[F7d a stale open period already covered was closed: ' || v_txt || '] ', '[F7d failure (message had a NULL part)]');
+  end if;
+  -- (e) and the pay run does not list it (the closed one logs that time): the night is not held up for good
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ((v_f0 + 10) + time '22:00') at time zone v_tz, ((v_f0 + 11) + time '07:00') at time zone v_tz, 9) returning id into v_a5;
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_f0, v_f0 + 13, v_today);
+  perform pg_temp.as_owner();
+  if exists (select 1 from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+              where y->>'reason' = 'sleepover_period_open' and y->>'shift_id' = v_s::text) then
+    fails := fails || coalesce(format('[F7e a covered stale period still holds up the night: %s] ', c->'entries'), '[F7e failure (message had a NULL part)]');
+  end if;
+  -- an open one that nothing covers is still listed
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '05:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_f0, v_f0 + 13, v_today);
+  perform pg_temp.as_owner();
+  if (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+       where y->>'reason' = 'sleepover_period_open' and y->>'sleepover_period_id' = v_sp::text) <> 1 then
+    fails := fails || coalesce(format('[F7e an uncovered open period not listed: %s] ', c->'entries'), '[F7e failure (message had a NULL part)]');
+  end if;
+  delete from public.client_attendance where id = v_a5;
+  -- (f) a shift since given to another worker: its period is still bounded by the shift, and closed
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 12, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 13) + time '06:00') at time zone v_tz) returning id into v_sp;
+  update public.client_shifts set employee_id = v_e0 where id = v_s;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.record_sleepover_period_end(v_sp, ((v_f0 + 13) + time '09:00') at time zone v_tz, 'Forgot to end it');
+  perform pg_temp.as_owner();
+  if (r->>'end_ts')::timestamptz is distinct from ((v_f0 + 13) + time '07:00') at time zone v_tz then
+    fails := fails || coalesce(format('[F7f a reassigned shift''s period: %s] ', r), '[F7f failure (message had a NULL part)]');
+  end if;
+
+  -- F6 a manual entry inside a paid run's window for a worker that run pays is not approved (their entry is corrected);
+  -- one for a worker with no entry in it is approved, the audit row naming the run
+  insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, client_id, status)
+  values (v_t, v_e1, v_p0 + 5, '09:00', '12:00', 3, v_c, 'pending') returning id into v_me;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.review_manual_timesheet(%L, true)', v_me));
+  if v_txt not like 'manual_entry_in_closed_run: % is in pay run PAY-0043 (paid)%' or exists (select 1 from public.client_attendance where employee_id = v_e1 and check_in = ((v_p0 + 5) + time '09:00') at time zone v_tz) then
+    fails := fails || coalesce('[F6 a manual entry in a paid run: ' || v_txt || '] ', '[F6 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.review_manual_timesheet(%L, false, null, %L)', v_me, 'Paid by a correction of PAY-0043 instead'));
+  if v_txt <> '' then fails := fails || coalesce('[F6 the manual entry could not be declined: ' || v_txt || '] ', '[F6 failure (message had a NULL part)]'); end if;
+  insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, client_id, status)
+  values (v_t, v_e0, v_p0 + 5, '13:00', '15:00', 2, v_c, 'pending') returning id into v_me;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.review_manual_timesheet(%L, true)', v_me));
+  if v_txt <> '' or (select count(*) from public.audit_logs where entity_id = v_me and action = 'manual_timesheet_approved'
+                       and new_data->>'inside_closed_run' = 'PAY-0043') <> 1 then
+    fails := fails || coalesce('[F6 a manual entry for a worker the run does not pay: ' || v_txt || '] ', '[F6 failure (message had a NULL part)]');
+  end if;
+
+  -- ==============================================================================================================
   -- G: grants and the audit names
   -- ==============================================================================================================
   select string_agg(p.oid::regprocedure::text || ' to ' || r2, ', ') into v_txt
@@ -595,7 +1010,9 @@ begin
      and p.proname in ('_payroll_next_run_number', '_payroll_business_day_after', '_payroll_super_due_date', '_payroll_compute_digest',
                        '_payroll_caller_tenant', '_payroll_overlapping_runs', 'tg_pay_run_inputs_lock', '_payroll_run_compute', '_payroll_settings',
                        '_payroll_staff_admin_count', '_payroll_requires_second_approver', 'tg_tenants_guard_payroll_second_approver',
-                       '_payroll_schedules_for', '_payroll_income_year', 'tg_super_records_batch_link', 'apply_payroll_adjustments')
+                       '_payroll_schedules_for', '_payroll_income_year', 'tg_super_records_batch_link', 'apply_payroll_adjustments',
+                       '_payroll_run_bill_lines', '_payroll_write_bill_lines', 'tg_attendances_checkout_window',
+                       '_payroll_closed_runs_at')
      and has_function_privilege(r2, p.oid, 'execute');
   if v_txt is not null then fails := fails || coalesce('[G4 executable through the API: ' || v_txt || '] ', '[G4 failure (message had a NULL part)]'); end if;
   select string_agg(f, ', ') into v_txt from unnest(array['public.preview_payroll_run(date,date,date)', 'public.generate_payroll_run(date,date,date,uuid)',

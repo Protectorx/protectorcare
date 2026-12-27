@@ -12,6 +12,8 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 import { checkOutboundUrl, UNRESOLVED_HOST, type Resolver } from "../_shared/url-safety.ts";
 
+const ORGANISATION_CLOSED = "organisation_closed: not sent, as the organisation's access has ended";
+
 // 12 attempts at 2^n-minute backoff reaches the 24h cap (2^11 > 1440) — the
 // advertised "backoff to 24h" is actually reachable before a delivery dies.
 const MAX_ATTEMPTS = 12;
@@ -48,6 +50,18 @@ serveWithSentry("deliver-webhooks", async (req) => {
   }
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+  // SEC6: every pending delivery of an organisation whose access has ended (closed) is parked in one step, before the
+  // batch is taken, so a closed organisation's long queue takes no place in a run (and is never sent). A check that
+  // fails parks nothing here; the check below still sends nothing for it.
+  const { data: ended } = await db.from("tenant_lapse_windows").select("tenant_id").lte("closes_at", new Date().toISOString());
+  for (const w of ended ?? []) {
+    const { data: open, error: openErr } = await db.rpc("tenant_read_open", { _tenant_id: w.tenant_id });
+    if (openErr || open !== false) continue;
+    await db.from("webhook_deliveries").update({
+      status: "dead", last_error: ORGANISATION_CLOSED, last_status_code: null,
+    }).eq("tenant_id", w.tenant_id).eq("status", "pending");
+  }
+
   const { data: due, error } = await db.from("webhook_deliveries")
     .select("id, tenant_id, endpoint_id, event_type, payload, attempts, webhook_endpoints!inner(id, url, secret, is_active, consecutive_failures)")
     .eq("status", "pending")
@@ -59,7 +73,24 @@ serveWithSentry("deliver-webhooks", async (req) => {
   }
 
   let delivered = 0, failed = 0, dead = 0, breakered = 0;
+  // SEC6: nothing more of an organisation whose access has ended (closed) goes to its integrations: its deliveries
+  // are parked, and an administrator can send them again from the console after renewing. The read-only window
+  // still sends. Asked once per organisation per run; a failed check sends nothing now (tried next run).
+  const readOpen = new Map<string, boolean | null>();
   for (const d of due ?? []) {
+    if (!readOpen.has(d.tenant_id)) {
+      const { data: open, error: openErr } = await db.rpc("tenant_read_open", { _tenant_id: d.tenant_id });
+      readOpen.set(d.tenant_id, openErr ? null : open === true);
+    }
+    const tenantOpen = readOpen.get(d.tenant_id);
+    if (tenantOpen === null) continue;
+    if (!tenantOpen) {
+      await db.from("webhook_deliveries").update({
+        status: "dead", last_error: ORGANISATION_CLOSED, last_status_code: null,
+      }).eq("id", d.id);
+      dead++;
+      continue;
+    }
     const ep = d.webhook_endpoints as unknown as {
       id: string; url: string; secret: string; is_active: boolean; consecutive_failures: number;
     };

@@ -1,8 +1,9 @@
 // The module each back-office route needs switched on, as App.tsx's ModuleRoute / ProtectedRoute `moduleId` says
 // (board task Q69). A module tile or Ctrl+K entry is offered only when the module its route needs is on as well as its
-// own (module-visibility.ts): the Worker Portal tile (/worker) needs Client Management, and Webhooks
-// (/api-integrations) needs Admin. src/test/route-modules.test.ts reads App.tsx and fails when this list and the
-// routes differ: change both together. Routes not listed need no module.
+// own (module-visibility.ts): Webhooks (/api-integrations) needs Admin. The worker portal (/worker) needs no module:
+// workers always have it, even with Client Management off (owner decision, 26 Dec 2026, Q70).
+// src/test/route-modules.test.ts reads App.tsx and fails when this list and the routes differ: change both together.
+// Routes not listed need no module.
 export const ROUTE_MODULES: Readonly<Record<string, string>> = {
   "/admin": "admin",
   "/agents": "agents",
@@ -71,7 +72,6 @@ export const ROUTE_MODULES: Readonly<Record<string, string>> = {
   "/subscriptions": "subscriptions",
   "/time-off": "time-off",
   "/timesheets": "timesheets",
-  "/worker": "client-management",
   "/workflows": "workflows",
 };
 

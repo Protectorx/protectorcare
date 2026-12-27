@@ -61,8 +61,12 @@
 //! it choose the same entity every time needs a change to that database function, which `log_participant_note`
 //! and the entity screens share.
 
-use super::{FnError, as_service, hyphenated_uuid, session_live};
+use super::{FnError, as_service, hyphenated_uuid, session_live, tenant_writable_saying};
 use crate::{AppState, auth::Caller, db, error::ApiError, storage, storage_path};
+
+/// What the subcontractor is told when the participant's provider's subscription has ended (SEC6).
+const NOT_FILED: &str =
+    "The participant's provider's ProtectorCare subscription has ended, so reports can't be filed into its records.";
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Request, State};
@@ -533,6 +537,9 @@ pub(crate) async fn handle(
                     .fetch_one(&mut *tx)
                     .await
                     .map_err(internal)?;
+            // SEC6: nothing is filed into an organisation whose subscription has ended (read-only or closed),
+            // before the file is read or stored
+            tenant_writable_saying(&mut tx, Some(tenant), NOT_FILED).await?;
             tx.commit().await.map_err(internal)?;
             if entity_type.as_deref() == Some("plan_management") {
                 return Err(error(

@@ -11,6 +11,10 @@ export const PRTCAS_ONLY_MODULE_IDS = new Set(["monitoring"]);
 // they must read and confirm) and their settings.
 export const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings", "discuss", "knowledge"]);
 
+// Modules a login is offered whatever the organisation has switched on: workers always have the worker portal, even
+// with Client Management off (owner decision, 26 Dec 2026, Q70); its route (/worker) needs no module either.
+export const ALWAYS_OFFERED_MODULE_IDS = new Set(["worker-portal"]);
+
 // Route-gate parity (audit fix): these tiles' ROUTES demand roles beyond `manager`, but the tiles rendered for
 // managers anyway, and clicking one ejected the user from the app. Tile visibility must match the route's gate.
 const ADMIN_ONLY_TILE_IDS = new Set(["install", "monitoring", "enterprise", "data-migration"]);
@@ -43,12 +47,14 @@ function tileMatchesRouteGate(id: string, v: ModuleViewer): boolean {
 }
 
 /** Whether a module may be offered to this login: installed; switched on for the organisation, and so is the module
- *  its route needs (route-modules.ts, Q69; live auditors see every installed module); PRTCAS-only modules in the
+ *  its route needs (route-modules.ts, Q69; live auditors see every installed module, and ALWAYS_OFFERED_MODULE_IDS
+ *  need no switch, Q70); PRTCAS-only modules in the
  *  PRTCAS view; the compliance-docs store for eligible admins; a worker's own short list; and a page whose route gate
  *  admits one of the login's roles (route-roles.ts, Q14). */
 export function moduleOpensFor(m: ERPModule, v: ModuleViewer): boolean {
   if (m.status !== "installed") return false;
-  if (!(v.isReadOnly || (v.isModuleEnabled(m.id) && routeModuleOn(m.route, v.isModuleEnabled)))) return false;
+  if (!(v.isReadOnly || ALWAYS_OFFERED_MODULE_IDS.has(m.id)
+        || (v.isModuleEnabled(m.id) && routeModuleOn(m.route, v.isModuleEnabled)))) return false;
   if (PRTCAS_ONLY_MODULE_IDS.has(m.id) && !(v.prtcasView || v.isReadOnly)) return false;
   if (m.id === "compliance-docs" && !(v.canSeeComplianceDocs || v.devBypass)) return false;
   if (isWorkerOnlyLogin(v.roles, v.devBypass) && !WORKER_ALLOWED_IDS.has(m.id)) return false;

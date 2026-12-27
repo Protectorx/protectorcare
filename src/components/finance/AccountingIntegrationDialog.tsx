@@ -66,7 +66,7 @@ export function AccountingIntegrationDialog({ open, onOpenChange }: { open: bool
   });
   const sync = useMutation({
     mutationFn: async (provider: string) => { setBusy(`sync:${provider}`); return await invoke("accounting/sync", provider); },
-    onSuccess: (d) => { toast.success(`Synced — ${d?.pushed ?? 0} pushed, ${d?.pulled ?? 0} updated${d?.pushSkipped ? `, ${d.pushSkipped} skipped` : ""}`); qc.invalidateQueries({ queryKey: ["accounting_status"] }); qc.invalidateQueries({ queryKey: ["invoices"] }); },
+    onSuccess: (d) => { toast.success(`Synced — ${d?.pushed ?? 0} pushed, ${d?.pulled ?? 0} updated${d?.pushSkipped ? `, ${d.pushSkipped} skipped` : ""}${d?.billsLeftOut ? `, ${d.billsLeftOut} bill(s) left out (bills are not sales invoices: export them from Finance)` : ""}`); qc.invalidateQueries({ queryKey: ["accounting_status"] }); qc.invalidateQueries({ queryKey: ["invoices"] }); },
     onError: (e: Error) => toast.error(e.message === "not_connected" ? "Connect this provider first." : "Sync failed."),
     onSettled: () => setBusy(null),
   });

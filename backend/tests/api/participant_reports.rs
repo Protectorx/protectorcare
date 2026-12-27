@@ -1100,3 +1100,31 @@ async fn a_report_that_is_not_recorded_leaves_nothing_behind() {
     assert_eq!(scans, 0, "no scan entry for a file that was never recorded");
     w.done().await;
 }
+
+#[tokio::test]
+async fn no_report_is_filed_once_the_providers_subscription_has_ended() {
+    let w = world().await;
+    let e = w.engaged().await;
+    let token = e.coordinator.token.as_str();
+    let refusal = json!({ "error": "organisation_read_only",
+        "message": "The participant's provider's ProtectorCare subscription has ended, so reports can't be filed into its records." });
+    for closed in [false, true] {
+        assert_eq!(lapse_paid(&w.admin, e.tenant, closed).await, if closed { "closed" } else { "read_only" });
+        let (status, out) = w.upload(token, e.participant, "report.pdf", "application/pdf", PDF).await;
+        assert_eq!((status, out), (StatusCode::FORBIDDEN, refusal.clone()), "closed: {closed}");
+        // the entity's own reports are a read: still listed
+        let (status, out) = w
+            .ask(Some(token), json!({ "action": "list", "participant_id": e.participant }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+    }
+    // nothing filed, nothing stored
+    assert!(w.documents(e.participant).await.is_empty());
+    assert!(w.stored(e.tenant).await.is_empty());
+    // paid again: filed
+    assert_eq!(pay(&w.admin, e.tenant).await, "open");
+    let (status, out) = w.upload(token, e.participant, "report.pdf", "application/pdf", PDF).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(w.documents(e.participant).await.len(), 1);
+    w.done().await;
+}

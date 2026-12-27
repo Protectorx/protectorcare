@@ -897,8 +897,13 @@ async fn payslips_need_payroll_switched_on_in_the_plan_and_an_open_subscription(
 
     // a failed payment whose grace has run out: the 30-day read-only window, so a payslip still opens (a read), but
     // none is emailed (an action)
-    set("insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since) \
-         values ($1, 'Platform', 'past_due', true, 'sub_payslips_sec6', now() - interval '15 days')").await;
+    sqlx::query("insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since) \
+         values ($1, 'Platform', 'past_due', true, $2, now() - interval '15 days')")
+        .bind(p.tenant)
+        .bind(format!("sub_payslips_sec6_{}", Uuid::new_v4()))
+        .execute(&w.admin)
+        .await
+        .unwrap();
     let (status, out) = w.generate(Some(&manager.token), body.clone()).await;
     assert_eq!(status, StatusCode::OK, "read-only window: a payslip still opens: {out}");
     let (status, out) = w.deliver(Some(&manager.token), json!({ "run_id": p.run })).await;

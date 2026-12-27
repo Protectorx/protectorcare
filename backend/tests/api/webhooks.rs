@@ -799,3 +799,33 @@ async fn deliveries_are_kept_to_their_own_organisation_and_follow_the_endpoint_a
 async fn the_schema_s_job_for_webhooks_is_one_this_service_runs() {
     assert!(Scheduled::new(state(1).await).has("deliver-webhooks"));
 }
+
+#[tokio::test]
+async fn a_closed_organisation_sends_nothing_more_and_a_read_only_one_still_sends() {
+    let w = world().await;
+    let endpoint = w.endpoint(&w.url("/in")).await;
+    // read-only: still sent
+    assert_eq!(lapse_paid(&w.admin, w.tenant, false).await, "read_only");
+    let first = w.delivery(endpoint, "claim.rejected", json!({ "id": "evt_ro" })).await;
+    let done = w.run().await;
+    assert_eq!(done.delivered, 1, "{done:?}");
+    assert_eq!(w.row(first).await.0, "delivered");
+    // closed: parked with the reason, nothing sent; the endpoint stays on
+    assert_eq!(lapse_paid(&w.admin, w.tenant, true).await, "closed");
+    let second = w.delivery(endpoint, "claim.rejected", json!({ "id": "evt_closed" })).await;
+    let done = w.run().await;
+    assert_eq!((done.delivered, done.dead), (0, 1), "{done:?}");
+    let (status, attempts, code, error, _) = w.row(second).await;
+    assert_eq!(
+        (status.as_str(), attempts, code, error.as_deref()),
+        ("dead", 0, None, Some("organisation_closed: not sent, as the organisation's access has ended"))
+    );
+    assert_eq!(w.receiver.seen.lock().unwrap().len(), 1, "only the read-only delivery arrived");
+    assert!(w.endpoint_row(endpoint).await.0, "the endpoint is not switched off");
+    // paid again: new events go
+    assert_eq!(pay(&w.admin, w.tenant).await, "open");
+    let third = w.delivery(endpoint, "claim.rejected", json!({ "id": "evt_open" })).await;
+    assert_eq!(w.run().await.delivered, 1);
+    assert_eq!(w.row(third).await.0, "delivered");
+    w.done().await;
+}
