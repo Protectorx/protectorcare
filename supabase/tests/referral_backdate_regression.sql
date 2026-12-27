@@ -73,17 +73,19 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Ray Referral', 'notes', 'RB QA'));
+  perform set_config('role', 'postgres', true);
   insert into rb_ids values ('A', v_id);
+  perform set_config('role', 'authenticated', true);
   v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Rita Referral', 'notes', 'RB QA'));
+  perform set_config('role', 'postgres', true);
   insert into rb_ids values ('B', v_id);
+  perform set_config('request.jwt.claims', '', true);
   -- backdate A ten days, with a due day five calendar days after it (long past); written as the owner
   update public.client_referrals
      set received_at = now() - interval '10 days',
          received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days'),
          due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days') + 5
    where id = pg_temp.rb('A');
-  perform set_config('role', 'postgres', true);
-  perform set_config('request.jwt.claims', '', true);
 end $$;
 
 -- S1: the late referral stays late when a backdated contact is recorded on it
