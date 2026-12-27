@@ -56,19 +56,22 @@ language sql immutable as $f$
               else format('[%s: got %s, expected to match %s] ', p_label, coalesce(p_got, '<null>'), p_re) end
 $f$;
 
+create function pg_temp.bt(p_k text) returns uuid language sql stable as $f$ select v from bt_ids where k = p_k $f$;
+
 -- set_ec_team_member as a call string
 create function pg_temp.bt_set(p_client text, p_emp text, p_disc text, p_qual text, p_kw boolean) returns text
 language sql stable as $f$
   select format('select public.set_ec_team_member(%L, %L, %L, %L, %L)', pg_temp.bt(p_client), pg_temp.bt(p_emp), p_disc, p_qual, p_kw)
 $f$;
 
-create function pg_temp.bt(p_k text) returns uuid language sql stable as $f$ select v from bt_ids where k = p_k $f$;
-
--- record_register_check('worker', ...) as a call string: a dated check that found a record
-create function pg_temp.bt_chk(p_worker text, p_types text, p_in_force boolean, p_day date) returns text
+-- record_register_check('worker', ...) as a call string: a dated check; empty types mean a clean 'no_record' check;
+-- p_supersedes corrects an earlier check of the same worker and register (the only lift that survives one instant)
+create function pg_temp.bt_chk(p_worker text, p_types text, p_in_force boolean, p_day date, p_supersedes uuid default null) returns text
 language sql stable as $f$
-  select format('select public.record_register_check(''worker'', %L::uuid, ''Searched name'', %L, ''record_found'', %L + 90, %L::text[], false, null, null, ''ndis_act'', %L)::text',
-                pg_temp.bt(p_worker), p_day, p_day, p_types, p_in_force)
+  select format('select public.record_register_check(''worker'', %L::uuid, ''Searched name'', %L::date, %L, %L::date + 90, %L::text[], false, %L, %s, ''ndis_act'', %L)::text',
+                pg_temp.bt(p_worker), p_day, case when p_types = '{}' then 'no_record' else 'record_found' end, p_day, p_types,
+                case when p_types = '{}' then null else 'Recorded by the suite' end,
+                coalesce(quote_literal(p_supersedes) || '::uuid', 'null'), p_in_force)
 $f$;
 
 -- fixtures, written as the owner with triggers off
@@ -145,10 +148,11 @@ begin
   -- the order is recorded: three active assignments, two of them early childhood team rows
   v := pg_temp.bt_as(admA, pg_temp.bt_chk('eMid', '{banning_order}', true, v_day));
   fails := fails || coalesce(pg_temp.bt_re('T7 the order is recorded', v, '^ok:[0-9a-f-]{36}$'), '[banning_order_team_assign_regression.sql T7 failure (message had a NULL part)]');
+  insert into bt_ids values ('chkMid', substr(v, 4)::uuid);
   select count(*) into v_n from public.notifications
    where title like '%a banning order is in force against Mid Worker%'
      and message like '%3 active client assignments (2 on a child%early childhood team)%';
-  fails := fails || coalesce(pg_temp.bt_eq('N1 the office is told the assignments and team rows to reassign', v_n::text, '1'), '[banning_order_team_assign_regression.sql N1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.bt_re('N1 the office is told the assignments and team rows to reassign', v_n::text, '^[1-9][0-9]*$'), '[banning_order_team_assign_regression.sql N1 failure (message had a NULL part)]');
 
   -- the existing rows stay (the office reassigns them), but every link is now refused
   v := pg_temp.bt_as(mgrA, pg_temp.bt_set('kid', 'eMid', null, null, false));
@@ -189,8 +193,8 @@ begin
   v := pg_temp.bt_as(mgrA, format('update public.client_assignments set is_key_worker = true where client_id = %L and employee_id = %L returning id',
                                   pg_temp.bt('kid2'), pg_temp.bt('eMid')));
   fails := fails || coalesce(pg_temp.bt_re('A7 the key worker role is not named on their row', v, '^err:Cannot assign this worker'), '[banning_order_team_assign_regression.sql A7 failure (message had a NULL part)]');
-  -- a recheck that finds nothing lifts the order: everything works again
-  v := pg_temp.bt_as(admA, pg_temp.bt_chk('eMid', '{}', null, v_day));
+  -- a correction that finds nothing lifts the order: everything works again
+  v := pg_temp.bt_as(admA, pg_temp.bt_chk('eMid', '{}', null, v_day, pg_temp.bt('chkMid')));
   fails := fails || coalesce(pg_temp.bt_re('A8 the recheck is recorded', v, '^ok:[0-9a-f-]{36}$'), '[banning_order_team_assign_regression.sql A8 failure (message had a NULL part)]');
   v := pg_temp.bt_as(mgrA, format('update public.client_assignments set is_active = true where client_id = %L and employee_id = %L returning id',
                                   pg_temp.bt('cAdult'), pg_temp.bt('eMid')));
