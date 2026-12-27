@@ -23,6 +23,8 @@
 --       flow's insert without its marks) refuses the run, naming every such invoice, even when another entry of the
 --       project sorts before it; a deleted invoice, another source type's or another organisation's does not (T9)
 --   T9  a TS number a live invoice already has (typed by hand) is skipped, not reused or failed on
+--   T10 (Q44) a draft's due date is the organisation's own date + 30 (the database runs in UTC; with the TSI tenant
+--       at UTC+14 the old current_date + 30 fails here on almost any run)
 -- Two runs at once are pinned in backend/tests/api/timesheet_invoices.rs (two connections): the second waits for
 -- the first's row locks and is then refused.
 
@@ -76,7 +78,9 @@ declare
   fails text := '';
 begin
   -- ---- fixtures ----------------------------------------------------------------------------------------
-  insert into public.tenants (name, slug) values ('TSI', 'tsi-' || substr(md5(random()::text), 1, 8)) returning id into v_t;
+  -- Pacific/Kiritimati (UTC+14) keeps the organisation's date ahead of the database's UTC date for as much of the
+  -- day as a timezone can, so the Q44 due-date probe below catches the old UTC-current_date code on almost any run
+  insert into public.tenants (name, slug, timezone) values ('TSI', 'tsi-' || substr(md5(random()::text), 1, 8), 'Pacific/Kiritimati') returning id into v_t;
   insert into public.tenants (name, slug) values ('TSI Other', 'tso-' || substr(md5(random()::text), 1, 8)) returning id into v_tb;
   v_mgr := gen_random_uuid(); v_emp := gen_random_uuid(); v_aud := gen_random_uuid(); v_mgr_b := gen_random_uuid();
   v_nobody := gen_random_uuid(); v_cadm := gen_random_uuid(); v_padm := gen_random_uuid(); v_aud_only := gen_random_uuid();
@@ -223,7 +227,7 @@ begin
       fails := fails || coalesce('[T1b created: ' || v_txt || '] ', '[timesheet_invoice_transaction_regression:T1b failure (message had a NULL part)]');
     end if;
   end if;
-  select string_agg(concat_ws('|', invoice_number, status, subtotal, tax_amount, total, source_type, source_id, created_by = v_mgr, due_date = current_date + 30, partner_id is null), ' ' order by invoice_number)
+  select string_agg(concat_ws('|', invoice_number, status, subtotal, tax_amount, total, source_type, source_id, created_by = v_mgr, due_date = (now() at time zone public.tenant_tz(v_t))::date + 30, partner_id is null), ' ' order by invoice_number)
     into v_txt from public.invoices where tenant_id = v_t and deleted_at is null;
   if v_txt is distinct from concat_ws(' ',
        concat_ws('|', 'TS-0001', 'draft', '320.00', '0.00', '320.00', 'timesheet', a1, true, true, true),
@@ -244,6 +248,15 @@ begin
   end if;
   if (select last_value from public.invoice_counters where tenant_id = v_t and prefix = 'TS') is distinct from 3 then
     fails := fails || coalesce('[T1f the TS counter is not at 3] ', '[timesheet_invoice_transaction_regression:T1f failure (message had a NULL part)]');
+  end if;
+
+  -- Q44 (T10): every timesheet invoice is due on the organisation's own date + 30, never the database's UTC date + 30
+  -- (the TSI tenant sits at UTC+14, so the two dates differ for most of the UTC day and the old code fails here)
+  if exists (select 1 from public.invoices
+              where tenant_id = v_t and deleted_at is null
+                and due_date is distinct from (now() at time zone public.tenant_tz(v_t))::date + 30) then
+    fails := fails || coalesce('[T10 a timesheet invoice is not due on the organisation''s date + 30] ',
+                               '[timesheet_invoice_transaction_regression:T10 failure (message had a NULL part)]');
   end if;
 
   -- a third run with the same entries is refused and creates nothing
