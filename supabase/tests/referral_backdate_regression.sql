@@ -69,6 +69,8 @@ begin
   on conflict (id) do update set tenant_id = excluded.tenant_id;
   insert into public.user_roles (user_id, role) values (pg_temp.rb('u_mgr'), 'manager');
 
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
   v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Ray Referral', 'notes', 'RB QA'));
   insert into rb_ids values ('A', v_id);
   v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Rita Referral', 'notes', 'RB QA'));
@@ -79,6 +81,8 @@ begin
          received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days'),
          due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days') + 5
    where id = pg_temp.rb('A');
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
 end $$;
 
 -- S1: the late referral stays late when a backdated contact is recorded on it
