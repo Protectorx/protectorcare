@@ -65,7 +65,8 @@ begin
   insert into public.tenants (id, name, slug, timezone) values (pg_temp.rb('t'), 'RB Care', 'rb-' || substr(md5(random()::text), 1, 10), 'Australia/Sydney');
   insert into auth.users (id, aud, role, email, created_at, updated_at)
   values (pg_temp.rb('u_mgr'), 'authenticated', 'authenticated', 'rb-mgr-' || substr(md5(random()::text), 1, 8) || '@rb.test', now(), now());
-  insert into public.profiles (id, tenant_id, full_name) values (pg_temp.rb('u_mgr'), pg_temp.rb('t'), 'RB Manager');
+  insert into public.profiles (id, tenant_id, full_name) values (pg_temp.rb('u_mgr'), pg_temp.rb('t'), 'RB Manager')
+  on conflict (id) do update set tenant_id = excluded.tenant_id;
   insert into public.user_roles (user_id, role) values (pg_temp.rb('u_mgr'), 'manager');
 
   v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Ray Referral', 'notes', 'RB QA'));
