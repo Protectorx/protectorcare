@@ -93,7 +93,7 @@ end $$;
 
 -- S1: the late referral stays late when a backdated contact is recorded on it
 do $$
-declare v_first timestamptz; v_resp date; v_n int; v_flag bool; v_kind text;
+declare v_first timestamptz; v_resp date; v_n int; v_flag bool; v_kind bool;
 begin
   insert into rb_res values ('S1 late contact');
   if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, null, 'phone', 'QA called after the due day')$q$, pg_temp.rb('A'))) is distinct from 'ok' then
