@@ -73,6 +73,7 @@ describe("QuickBooks", () => {
     expect(post?.body).toMatchObject({
       CustomerRef: { value: "cust-1" }, DocNumber: "SAHCR-0001", TxnDate: "2026-12-01", GlobalTaxCalculation: "TaxExcluded",
     });
+    expect(post?.body.DueDate).toBeUndefined(); // QBO credit memos take no DueDate; sending one can fail validation
     expect(post?.body.Line[0]).toMatchObject({
       DetailType: "SalesItemLineDetail", Amount: 21, Description: "Support at Home service credit",
       SalesItemLineDetail: { ItemRef: { value: "item-1" }, Qty: 1, UnitPrice: 21, TaxCodeRef: { value: "NON" } },

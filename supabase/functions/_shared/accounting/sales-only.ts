@@ -30,3 +30,12 @@ export const NON_SALE_INVOICE_TYPES_FILTER = `(${[...BILL_INVOICE_TYPES, ...CRED
 /** Why the summary lists credit notes that already have an external id. */
 export const creditNotesSyncedNote = (provider: string) =>
   `credit notes already in ${provider}: any synced before credit notes were pushed as provider credit notes were booked there as sales invoices — void and rebook those in ${provider}`;
+
+/** Credit notes whose external_id was set before this instant were pushed by the pre-fix code, as sales
+ *  invoices; the sync lists them for the owner (with creditNotesSyncedNote) to void and rebook in the
+ *  provider. Set to the build date: the fix reaches the deployed function only after merge and deploy, so
+ *  every pushCreditNote push lands after this cut-off and can never be listed. Trade-off: a credit note
+ *  pushed (as a sale, by the still-live old code) between this instant and the deploy is not listed, and
+ *  a listed row whose updated_at is later bumped (a pull status change or an edit) drops off — both false
+ *  negatives, never a false positive on a correctly-booked credit. */
+export const CREDIT_NOTE_SALES_PUSH_CUTOFF = "2026-12-28T00:00:00+11:00";

@@ -3,7 +3,7 @@ import { getAdapter } from "../_shared/accounting/registry.ts";
 import { ownerColumns, ownerFilter, resolveAccountingOwner } from "../_shared/accounting/owner.ts";
 import { getValidAccessToken } from "../_shared/accounting/core.ts";
 import { postRemittances, type RemittanceSummary } from "../_shared/accounting/remittances.ts";
-import { BILL_INVOICE_TYPES, BILLS_LEFT_OUT_REASON, NON_SALE_INVOICE_TYPES_FILTER, creditNotesSyncedNote, isBillInvoiceType, isCreditNoteInvoiceType } from "../_shared/accounting/sales-only.ts";
+import { BILL_INVOICE_TYPES, BILLS_LEFT_OUT_REASON, CREDIT_NOTE_SALES_PUSH_CUTOFF, NON_SALE_INVOICE_TYPES_FILTER, creditNotesSyncedNote, isBillInvoiceType, isCreditNoteInvoiceType } from "../_shared/accounting/sales-only.ts";
 
 // Two-way sync for one accounting provider (staff-only): PUSH unsynced local invoices, PULL status back.
 const corsHeaders = {
@@ -67,11 +67,12 @@ export async function handler(req: Request): Promise<Response> {
       .select("id", { count: "exact", head: true })
       .eq("tenant_id", tenantId).is("deleted_at", null).is("external_id", null)
       .in("invoice_type", [...BILL_INVOICE_TYPES]).in("status", ["draft", "sent", "approved", "overdue"]);
-    // Credit notes already in the provider: any synced before Q73 were pushed as sales invoices (the bug
-    // this fixes) and must be corrected in the provider by hand; the summary lists them for the owner.
+    // Credit notes already in the provider: any whose external_id was set before CREDIT_NOTE_SALES_PUSH_CUTOFF
+    // were pushed by the pre-fix code, as sales invoices (the bug this fixes) — the owner voids and rebooks
+    // them in the provider; the summary lists them. Pushed after the fix (a provider credit) they are never listed.
     const { data: syncedCreditNotes } = tenantId === null ? { data: [] as any[] } : await admin.from("invoices")
       .select("invoice_number").eq("tenant_id", tenantId).eq("invoice_type", "credit_note").eq("external_provider", adapter.provider)
-      .is("deleted_at", null).not("external_id", "is", null).limit(50);
+      .is("deleted_at", null).not("external_id", "is", null).lt("updated_at", CREDIT_NOTE_SALES_PUSH_CUTOFF).limit(50);
     for (const inv of (toPush ?? []) as any[]) {
       if (isBillInvoiceType(inv.invoice_type)) continue; // (the query leaves them out; never pushed as a sale)
       const creditNote = isCreditNoteInvoiceType(inv.invoice_type);

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   CREDIT_NOTE_INVOICE_TYPES,
+  CREDIT_NOTE_SALES_PUSH_CUTOFF,
   NON_SALE_INVOICE_TYPES_FILTER,
   creditNotesSyncedNote,
   isCreditNoteInvoiceType,
@@ -38,6 +39,8 @@ describe("accounting sync: credit notes are not sales invoices", () => {
     expect(push).toContain('.eq("invoice_type", "credit_note")');
     expect(push).toContain('.eq("external_provider", adapter.provider)');
     expect(push).toContain('.not("external_id", "is", null)');
+    expect(push).toContain('.lt("updated_at", CREDIT_NOTE_SALES_PUSH_CUTOFF)');
+    expect(CREDIT_NOTE_SALES_PUSH_CUTOFF).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(sync).toContain("creditNotesSynced: (syncedCreditNotes ?? []).map((i) => i.invoice_number)");
     expect(sync).toContain("creditNotesSyncedNote: creditNotesSyncedNote(adapter.provider)");
     expect(creditNotesSyncedNote("Xero")).toContain("sales invoices");
