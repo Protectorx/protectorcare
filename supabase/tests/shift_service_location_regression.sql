@@ -22,7 +22,7 @@ declare
   v_worker uuid; v_emp uuid; v_sh_worker uuid; v_sh_signed uuid; v_sh_alice uuid; v_sh_park uuid; v_status text;
   v_padmin uuid; v_sh_billed uuid; v_inv uuid; v_lock uuid;
   v_id uuid; v_region text; v_detail jsonb; v_cap numeric; v_verified boolean; v_txt text;
-  v_sh_none uuid; v_claim_none uuid; v_sh_k7 uuid; v_claim_k7 uuid; v_result jsonb;
+  v_sh_none uuid; v_claim_none uuid; v_sh_k7 uuid; v_claim_k7 uuid; v_claim_k6 uuid; v_result jsonb;
   v_on date := current_date - 3;
   v_hour int := 0;
   r record; n int; fails text := '';
@@ -611,13 +611,18 @@ begin
   end if;
 
   -- K6: even a real date change keeps a participant-sourced claim at the place it was priced with
-  -- ("no postcode" here): it is not re-priced at an address the participant gains later, and the
-  -- exported claim's locked region stays put.
+  -- ("no postcode" here): it is not re-priced at an address the participant gains later. (A fresh
+  -- draft claim: an exported claim's dates cannot change at all — that is the export lock, not the
+  -- pricing keep-path.)
   begin
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from)
+    values (v_tenant, v_none, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on)
+    returning id into v_claim_k6;
     update public.clients set zip_code = '0870', city = 'Alice Springs' where id = v_none;
     update public.ndis_claims
        set supports_delivered_from = v_on - 1, supports_delivered_to = v_on - 1
-     where id = v_claim_none
+     where id = v_claim_k6
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or v_detail ->> 'postcode' is not null then
       fails := fails || coalesce(format('[K6 a real date change re-priced the kept claim: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:K6 failure (message had a NULL part)]');
