@@ -52,7 +52,7 @@ $f$;
 do $suite$
 declare
   v_t uuid; v_mgr1 uuid := gen_random_uuid(); v_mgr2 uuid := gen_random_uuid(); v_emp_u uuid := gen_random_uuid();
-  v_e1 uuid; v_e2 uuid; v_e3 uuid; v_c uuid; v_s uuid; v_s1 uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
+  v_e1 uuid; v_e2 uuid; v_e3 uuid; v_e6 uuid; v_c uuid; v_s uuid; v_s1 uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
   v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_k6 uuid; v_dg jsonb; v_a1 numeric; v_a2 numeric; v_a3 numeric; v_a4 numeric; v_run uuid;
   base jsonb; pv jsonb; pv2 jsonb; pv3 jsonb; r jsonb; e jsonb; v_n int;
   fails text := '';
