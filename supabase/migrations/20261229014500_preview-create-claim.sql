@@ -15,7 +15,7 @@
 -- The two in-place text patches are on the live definitions (LF-normalised first: production stores many function
 -- bodies with CRLF; each anchor must occur exactly once, a patch already applied is skipped). Q53's period-end check
 -- (20261226152100) and Q52's travel (20261226151900) are in the anchor text; Q66 (20261228164400) does not touch these
--- two functions, so the patches apply in either order — in version order Q66's runs first and changes only
+-- two functions, so the patches apply in either order; in version order Q66's runs first and changes only
 -- _payroll_run_compute and approve_payroll_run.
 --
 -- CREATE OR REPLACE cannot add a parameter, so the new argument is added by dropping generate_payroll_run and
