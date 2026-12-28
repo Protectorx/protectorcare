@@ -228,7 +228,7 @@ begin
   d := replace(pg_get_functiondef('public.record_sleepover_period_end(uuid,timestamptz,text)'::regprocedure), E'\r\n', E'\n');
   if position('sleepover_period_off_shift' in d) = 0
      or position('void one of them' in d) = 0
-     or position('end that one first, no later than this one''s start' in d) = 0
+     or position('end that one first, no later than this one''''s start' in d) = 0
      or position('void it (void_sleepover_period), and log a correction period' in d) = 0 then
     raise exception 'Q76: record_sleepover_period_end does not carry the edge-case refusals';
   end if;

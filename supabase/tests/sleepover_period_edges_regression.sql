@@ -325,6 +325,6 @@ begin
 
   if fails is distinct from '' then raise exception 'sleepover_period_edges_regression FAIL: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'sleepover_period_edges_regression PASS';
-end $$;
+end $suite$;
 
 rollback;
