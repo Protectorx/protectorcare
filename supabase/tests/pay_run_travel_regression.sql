@@ -17,6 +17,12 @@
 --   T8  generating again, replacing the draft, pays what the preview beside the draft showed: the draft's claims and the
 --       one recorded since, the same nets, the same digest
 --   T9  a draft saved before this migration (its digest without the travel it holds) is stale at approval
+--   T10 the preview returns preview_digest, the digest of the run it showed (Q67)
+--   T11 a claim filed between the preview and Create: generate given the preview's digest refuses, naming the worker,
+--       and saves nothing; preview again and Create with the new digest pays it (Q67)
+--   T12 an attendance change between the preview and Create is refused the same way, naming that worker (Q67)
+--   T13 a caller that sends no digest keeps today's behaviour: Create pays what it works out (Q67)
+--   T14 a digest from an earlier preview (before the claims) is refused (Q67)
 -- Not pinned (one session cannot interleave with generate): the hold on unpaid claims while generate runs, and its
 -- payroll_run_changed refusal when a claim it worked out changed before it was marked.
 
@@ -245,6 +251,124 @@ begin
     raise exception 'pay_run_travel_regression FAILED: %', coalesce(fails, '(a failure message was NULL)');
   end if;
   raise notice 'pay_run_travel_regression: all pins hold';
+end $suite$;
+
+-- Q67: a travel claim (or any other pay input) filed between the preview and Create is no longer paid unseen. Own
+-- tenant and fixture, so these pins stand independent of the block above.
+do $suite$
+declare
+  v_t uuid; v_mgr1 uuid := gen_random_uuid(); v_emp_u uuid := gen_random_uuid();
+  v_e1 uuid; v_e2 uuid; v_c uuid; v_s uuid; v_s2 uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
+  v_k1 uuid; v_k2 uuid; v_run uuid; v_run2 uuid; v_paid uuid[]; v_n int;
+  pv jsonb; pv2 jsonb; r jsonb;
+  fails text := '';
+begin
+  insert into public.tenants (name, slug, timezone) values ('TRV2', 'trv2-' || substr(md5(random()::text), 1, 8), 'Australia/Sydney') returning id into v_t;
+  update public.tenants set plan = 'enterprise' where id = v_t;
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select v_t, y.mid, true from unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
+  v_tz := public.tenant_tz(v_t);
+  v_today := (now() at time zone v_tz)::date;
+  v_p0 := date_trunc('week', v_today)::date - 14;
+  v_p1 := v_p0 + 13;
+  insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
+  select u, 'trv2-' || substr(md5(random()::text), 1, 10) || '@example.test', crypt('x', gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'
+    from unnest(array[v_mgr1, v_emp_u]) u;
+  insert into public.profiles (id, tenant_id, full_name)
+  values (v_mgr1, v_t, 'TRV2 Manager'), (v_emp_u, v_t, 'TRV2 Worker')
+  on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_mgr1, 'manager'), (v_emp_u, 'employee')
+  on conflict do nothing;
+  insert into public.employees (tenant_id, user_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
+  values (v_t, v_emp_u, 'TRV2 One', true, 2, 1, 'part_time', 38) returning id into v_e1;
+  insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
+  values (v_t, 'TRV2 Two', true, 2, 1, 'part_time', 38) returning id into v_e2;
+  insert into public.clients (tenant_id, name, segment) values (v_t, 'TRV2 Participant', 'ndis') returning id into v_c;
+  delete from public.schads_pay_rates where tenant_id = v_t;
+  insert into public.schads_pay_rates (tenant_id, classification_level, pay_point, description, base_hourly_rate,
+    saturday_multiplier, sunday_multiplier, public_holiday_multiplier, evening_loading, night_loading,
+    overtime_first_2h_multiplier, overtime_after_2h_multiplier, sleepover_allowance, broken_shift_allowance,
+    is_active, effective_from, stream, employment_type, source)
+  values (v_t, 2, 1, 'TRV2 L2.1', 36.22, 1.5, 2, 2.5, 0.125, 0.15, 1.5, 2, 62.87, 21.81, true, '2025-01-01', 'sacs', 'full_time_part_time', 'award_default');
+  delete from public.public_holidays where holiday_date between v_p0 and v_today + 30;
+  foreach v_d in array array[v_p0 + 1, v_p0 + 2] loop
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (v_t, v_c, v_e1, v_d, '09:00', '17:00', 'scheduled') returning id into v_s;
+    insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+    values (v_t, v_c, v_e1, v_s, (v_d + time '09:00') at time zone v_tz, (v_d + time '17:00') at time zone v_tz, 8);
+  end loop;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e2, v_p0 + 3, '09:00', '17:00', 'scheduled') returning id into v_s2;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e2, v_s2, ((v_p0 + 3) + time '09:00') at time zone v_tz, ((v_p0 + 3) + time '17:00') at time zone v_tz, 8);
+
+  -- T10
+  pv := pg_temp.rpc_as(v_mgr1, format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1));
+  if pv ? 'error' or pv -> 'preview_digest' is null
+     or pv -> 'preview_digest' is distinct from public._payroll_compute_digest(pv) then
+    fails := fails || coalesce(format('[T10 the preview''s digest: %s] ', coalesce(pv->>'error', pv->>'preview_digest')), '[T10 failure (message had a NULL part)]');
+  end if;
+
+  -- T13: a caller that sends no digest keeps today's behaviour
+  insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
+  values (v_t, v_e1, 12, 0.88, 10.56) returning id into v_k1;
+  r := pg_temp.rpc_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L)', v_p0, v_p1, v_p1));
+  v_run := (r->>'run_id')::uuid;
+  if r ? 'error' or v_run is null
+     or (select coalesce(added_to_payroll, false) from public.km_reimbursements where id = v_k1) is not true then
+    fails := fails || coalesce(format('[T13 generating with no digest: %s] ', r), '[T13 failure (message had a NULL part)]');
+  end if;
+
+  -- T11: a claim filed between the preview and Create
+  pv2 := pg_temp.rpc_as(v_mgr1, format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1));
+  insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
+  values (v_t, v_e1, 3, 0.88, 2.64) returning id into v_k2;
+  -- the draft of this period is being replaced, as the page does when one stands
+  r := pg_temp.rpc_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L, %L, %L)', v_p0, v_p1, v_p1, v_run, pv2->'preview_digest'));
+  if coalesce(r->>'error', '') not like 'payroll_run_changed: pay changed since it was previewed (TRV2 One):%' then
+    fails := fails || coalesce(format('[T11 the claim between preview and Create: %s] ', r), '[T11 failure (message had a NULL part)]');
+  end if;
+  if (select count(*) from public.payroll_runs where tenant_id = v_t) is distinct from 1
+     or (select coalesce(added_to_payroll, false) or payroll_run_id is not null from public.km_reimbursements where id = v_k2) then
+    fails := fails || coalesce('[T11b the refusal saved something: a run or the claim] ', '[T11b failure (message had a NULL part)]');
+  end if;
+
+  -- T12: an attendance change between the preview and Create
+  update public.client_attendance set check_out = check_in + interval '4 hours', worked_hours = 4 where shift_id = v_s2;
+  r := pg_temp.rpc_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L, %L, %L)', v_p0, v_p1, v_p1, v_run, pv2->'preview_digest'));
+  if coalesce(r->>'error', '') not like 'payroll_run_changed: pay changed since it was previewed (%TRV2 Two)%' then
+    fails := fails || coalesce(format('[T12 the attendance change: %s] ', r), '[T12 failure (message had a NULL part)]');
+  end if;
+  update public.client_attendance set check_out = check_in + interval '8 hours', worked_hours = 8 where shift_id = v_s2;
+
+  -- T14: the digest of an earlier preview (before the claims)
+  r := pg_temp.rpc_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L, %L, %L)', v_p0, v_p1, v_p1, v_run, pv->'preview_digest'));
+  if coalesce(r->>'error', '') not like 'payroll_run_changed: pay changed since it was previewed%' then
+    fails := fails || coalesce(format('[T14 the stale digest: %s] ', r), '[T14 failure (message had a NULL part)]');
+  end if;
+
+  -- T11c: preview again (the draft stands, the new claim is listed) and Create with that digest pays it
+  pv2 := pg_temp.rpc_as(v_mgr1, format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1));
+  r := pg_temp.rpc_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L, %L, %L)', v_p0, v_p1, v_p1, v_run, pv2->'preview_digest'));
+  v_run2 := (r->>'run_id')::uuid;
+  if r ? 'error' or v_run2 is null or v_run2 = v_run or exists (select 1 from public.payroll_runs where id = v_run) then
+    fails := fails || coalesce(format('[T11c creating with the fresh digest: %s] ', r), '[T11c failure (message had a NULL part)]');
+  else
+    select d.digest into r from public.payroll_run_digests d where d.payroll_run_id = v_run2;
+    if r is distinct from public._payroll_compute_digest(pv2) then
+      fails := fails || coalesce('[T11d the saved digest is not the fresh preview''s] ', '[T11d failure (message had a NULL part)]');
+    end if;
+    select array_agg(id order by id) into v_paid from public.km_reimbursements where payroll_run_id = v_run2 and added_to_payroll;
+    if v_paid is distinct from (select array_agg(x order by x) from unnest(array[v_k1, v_k2]) x) then
+      fails := fails || coalesce('[T11e the claims the fresh preview listed are not the ones paid] ', '[T11e failure (message had a NULL part)]');
+    end if;
+  end if;
+
+  if fails is distinct from '' then
+    raise exception 'pay_run_travel_regression FAILED: %', coalesce(fails, '(a failure message was NULL)');
+  end if;
+  raise notice 'pay_run_travel_regression: Q67 pins hold';
 end $suite$;
 
 rollback;

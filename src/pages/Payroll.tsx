@@ -180,6 +180,8 @@ export default function Payroll() {
       return generatePayrollRunOnServer(genPeriodStart, genPeriodEnd, {
         paymentDate: genPaymentDate || null,
         replaceDraftId: replaceDraft && sameDraft ? sameDraft.id : null,
+        // Q67: the digest of the preview shown above; the server refuses if pay changed since (a claim filed in between)
+        expectedPreview: dryRunResult?.previewDigest || null,
       });
     },
     onSuccess: (result) => {
