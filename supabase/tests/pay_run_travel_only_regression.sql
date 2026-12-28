@@ -214,14 +214,14 @@ begin
     end if;
   end if;
 
-  -- T4: approval re-checks the travel it holds
-  update public.km_reimbursements set total_amount = total_amount + 1 where id = v_k1;
+  -- T4: approval re-checks the travel it holds (total_amount follows distance_km, so move the km)
+  update public.km_reimbursements set distance_km = distance_km + 1 where id = v_k1;
   r := pg_temp.rpc_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run));
   if position('payroll_run_stale' in coalesce(r->>'error', '')) = 0
      or position('TRO TravelOnly' in coalesce(r->>'error', '')) = 0 then
     fails := fails || coalesce(format('[T4 a held claim changed, the approval: %s] ', r), '[T4 failure (message had a NULL part)]');
   end if;
-  update public.km_reimbursements set total_amount = total_amount - 1 where id = v_k1;
+  update public.km_reimbursements set distance_km = distance_km - 1 where id = v_k1;
   -- a claim filed after the run was generated: not in the run, does not hold up the approval
   insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
   values (v_t, v_e3, 4, 0.88, 3.52) returning id into v_k6;
