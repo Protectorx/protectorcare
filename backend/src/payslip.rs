@@ -799,6 +799,32 @@ mod tests {
         assert_eq!(data.payment_date.as_deref(), Some("2026-09-16"));
     }
 
+    /// A travel-only entry (board task Q66): no hours, no gross, the travel as the net. The slip shows
+    /// zero hours, an empty earnings table, the reimbursement row and the net; nothing divides by the
+    /// hours and nothing prints NaN.
+    #[test]
+    fn a_travel_only_entry_with_no_hours() {
+        let issued = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let entry = serde_json::json!({
+            "total_hours": 0, "overtime_hours": 0, "gross_pay": 0, "tax_amount": 0,
+            "super_amount": 0, "net_pay": 8.80,
+            "breakdown_json": { "reimbursements": { "km_travel": 8.80 }, "shifts": [] }
+        });
+        let run = serde_json::json!({ "run_number": "PAY-0007", "period_start": "2026-09-07", "period_end": "2026-09-20", "payment_date": "2026-09-20" });
+        let data = data_from_entry(&entry, &run, &Value::Null, &Value::Null, None, issued);
+        assert_eq!(data.total_hours, 0.0);
+        assert_eq!(data.gross_pay, 0.0);
+        assert_eq!(data.net_pay, 8.80);
+        assert_eq!(data.reimbursements.len(), 1);
+        let html = build_html(&data);
+        assert!(html.contains("Total hours 0.00h"), "hours line: {html}");
+        assert!(html.contains("No detailed pay lines recorded for this period"), "empty earnings: {html}");
+        assert!(html.contains("Travel reimbursement (km)"), "reimbursement row: {html}");
+        assert!(html.contains("+$8.80"), "reimbursement amount: {html}");
+        assert!(html.contains("$8.80"), "net pay: {html}");
+        assert!(!html.contains("NaN"), "no NaN anywhere: {html}");
+    }
+
     #[test]
     fn numbers_as_javascript_writes_them() {
         assert_eq!(to_fixed(0.125, 2), "0.13", "an exact tie rounds away from zero");
