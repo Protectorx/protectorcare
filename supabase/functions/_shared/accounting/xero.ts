@@ -77,6 +77,30 @@ export const xeroAdapter: AccountingAdapter = {
     const b = await r.json().catch(() => null);
     return b?.Invoices?.[0]?.InvoiceID ?? null;
   },
+  // A customer credit (ACCRECCREDIT) as a draft, so a local credit note is booked as a credit, not a sale
+  // (Q73). The local lines are negative; a Xero credit note's amounts are positive.
+  async pushCreditNote(_e, accessToken, conn, inv: InvoiceInput): Promise<string | null> {
+    const payload = {
+      Type: "ACCRECCREDIT", Status: "DRAFT", LineAmountTypes: "Exclusive",
+      Contact: { Name: inv.contact_name },
+      CreditNoteNumber: inv.invoice_number || undefined, Reference: inv.reference || undefined,
+      Date: isoDate(inv.issued_date), DueDate: isoDate(inv.due_date),
+      LineItems: inv.lines.map((l) => ({
+        Description: (l.description || "Credit").slice(0, 4000),
+        Quantity: Math.abs(Number(l.quantity) || 0), UnitAmount: Math.abs(Number(l.unit_price) || 0),
+        AccountCode: l.account_code || "200",
+        TaxType: TAXTYPE[normGst(l.gst_treatment)] ?? "EXEMPTOUTPUT",
+      })),
+    };
+    const r = await fetch(`${API}/CreditNotes`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Xero-tenant-id": conn.external_org_id, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ CreditNotes: [payload] }),
+    });
+    if (!r.ok) return null;
+    const b = await r.json().catch(() => null);
+    return b?.CreditNotes?.[0]?.CreditNoteID ?? null;
+  },
   async pullStatuses(_e, accessToken, conn, ids): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const map: Record<string, string> = { PAID: "paid", AUTHORISED: "sent", VOIDED: "cancelled", DELETED: "cancelled" };

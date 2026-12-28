@@ -122,6 +122,33 @@ export const myobAdapter: AccountingAdapter = {
     const loc = r.headers.get("Location");
     return loc ? loc.split("/").pop() ?? null : null;
   },
+  // A customer credit: MYOB has no credit-note document here, so the credit is a negative service sale
+  // (as for the retention), and the local credit note's negative lines pass through as-is (Q73).
+  async pushCreditNote(e, accessToken, conn, inv: InvoiceInput): Promise<string | null> {
+    const uri = cfUri(conn);
+    const [customerUID, incomeUID] = await Promise.all([
+      resolveCustomer(e, accessToken, uri, inv.contact_name),
+      resolveIncomeAccount(e, accessToken, uri),
+    ]);
+    if (!customerUID || !incomeUID) return null;
+    const payload = {
+      Customer: { UID: customerUID },
+      Number: inv.invoice_number || undefined,
+      Date: isoDate(inv.issued_date),
+      CustomerPurchaseOrderNumber: inv.reference || undefined,
+      Status: "Open",
+      Lines: inv.lines.map((l) => ({
+        Type: "Transaction",
+        Description: (l.description || "Credit").slice(0, 255),
+        Total: Math.round((Number(l.quantity) || 0) * (Number(l.unit_price) || 0) * 100) / 100,
+        Account: { UID: incomeUID },
+      })),
+    };
+    const r = await fetch(`${uri}/Sale/Invoice/Service`, { method: "POST", headers: headers(e, accessToken), body: JSON.stringify(payload) });
+    if (!r.ok && r.status !== 201) return null;
+    const loc = r.headers.get("Location");
+    return loc ? loc.split("/").pop() ?? null : null;
+  },
   async pullStatuses(e, accessToken, conn, ids): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const uri = cfUri(conn);
