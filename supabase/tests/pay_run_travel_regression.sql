@@ -12,7 +12,8 @@
 --       claims the draft holds, and it does not hold up the approval; it stays unpaid
 --   T5  the approval works the run out again with the claims it holds: a held claim whose amount changed makes the run
 --       stale, naming the worker; restored, it approves
---   T6  a worker with a claim but nothing payable in the period gets no entry, and the claim stays unpaid
+--   T6  a worker with a claim but nothing else payable in the period gets an entry whose net is the travel (Q66); the
+--       claim is marked with the run (Q66)
 --   T7  the helpers are not SECURITY DEFINER and no client may call them
 --   T8  generating again, replacing the draft, pays what the preview beside the draft showed: the draft's claims and the
 --       one recorded since, the same nets, the same digest
@@ -52,7 +53,7 @@ do $suite$
 declare
   v_t uuid; v_mgr1 uuid := gen_random_uuid(); v_mgr2 uuid := gen_random_uuid(); v_emp_u uuid := gen_random_uuid();
   v_e1 uuid; v_e2 uuid; v_e3 uuid; v_c uuid; v_s uuid; v_s1 uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
-  v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_dg jsonb; v_a1 numeric; v_a2 numeric; v_a3 numeric; v_run uuid;
+  v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_dg jsonb; v_a1 numeric; v_a2 numeric; v_a3 numeric; v_a4 numeric; v_run uuid;
   base jsonb; pv jsonb; pv2 jsonb; pv3 jsonb; r jsonb; e jsonb; v_n int;
   fails text := '';
 begin
@@ -108,7 +109,7 @@ begin
   insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
   values (v_t, v_e1, 20, 0.88, 17.60) returning id, total_amount into v_k2, v_a2;
   insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
-  values (v_t, v_e3, 5, 0.88, 4.40) returning id into v_k4;
+  values (v_t, v_e3, 5, 0.88, 4.40) returning id, total_amount into v_k4, v_a4;
   if coalesce(v_a1, 0) <= 0 or coalesce(v_a2, 0) <= 0 then
     fails := fails || coalesce(format('[F1 the claims have no amount: %s, %s] ', v_a1, v_a2), '[F1 failure (message had a NULL part)]');
   end if;
@@ -128,12 +129,16 @@ begin
   if pg_temp.entry_of(pv, v_e2) is distinct from pg_temp.entry_of(base, v_e2) then
     fails := fails || coalesce(format('[T1b a worker with no claim: %s] ', pg_temp.entry_of(pv, v_e2)), '[T1b failure (message had a NULL part)]');
   end if;
-  if (pv->'totals'->>'net')::numeric is distinct from (base->'totals'->>'net')::numeric + round(v_a1 + v_a2, 2)
-     or (pv->'totals'->>'km_travel')::numeric is distinct from round(v_a1 + v_a2, 2) then
+  if (pv->'totals'->>'net')::numeric is distinct from (base->'totals'->>'net')::numeric + round(v_a1 + v_a2 + v_a4, 2)
+     or (pv->'totals'->>'km_travel')::numeric is distinct from round(v_a1 + v_a2 + v_a4, 2) then
     fails := fails || coalesce(format('[T1c the totals: %s] ', pv->'totals'), '[T1c failure (message had a NULL part)]');
   end if;
-  if pg_temp.entry_of(pv, v_e3) is not null then
-    fails := fails || coalesce('[T6 a worker with nothing payable got an entry for travel] ', '[T6 failure (message had a NULL part)]');
+  -- T6 (Q66): TRV Idle's only payable item is the claim: an entry, no hours, no gross, travel as the net
+  if (pg_temp.entry_of(pv, v_e3)->>'km_travel')::numeric is distinct from round(v_a4, 2)
+     or (pg_temp.entry_of(pv, v_e3)->>'net_pay')::numeric is distinct from round(v_a4, 2)
+     or (pg_temp.entry_of(pv, v_e3)->>'gross_pay')::numeric is distinct from 0
+     or (pg_temp.entry_of(pv, v_e3)->>'total_hours')::numeric is distinct from 0 then
+    fails := fails || coalesce(format('[T6 the travel-only worker''s entry: %s] ', pg_temp.entry_of(pv, v_e3)), '[T6 failure (message had a NULL part)]');
   end if;
 
   -- T2
@@ -157,26 +162,27 @@ begin
      where pe.payroll_run_id = v_run
        and pe.net_pay is not distinct from round((pg_temp.entry_of(pv, pe.employee_id)->>'net_pay')::numeric, 2)
        and (pe.breakdown_json->'reimbursements'->>'km_travel')::numeric is not distinct from (pg_temp.entry_of(pv, pe.employee_id)->'breakdown_json'->'reimbursements'->>'km_travel')::numeric;
-    if v_n <> 2 or (select count(*) from public.payroll_entries where payroll_run_id = v_run) <> 2 then
-      fails := fails || coalesce(format('[T3 the entries are not the preview''s: %s of 2] ', v_n), '[T3 failure (message had a NULL part)]');
+    if v_n <> 3 or (select count(*) from public.payroll_entries where payroll_run_id = v_run) <> 3 then
+      fails := fails || coalesce(format('[T3 the entries are not the preview''s: %s of 3] ', v_n), '[T3 failure (message had a NULL part)]');
     end if;
     if (select total_net from public.payroll_runs where id = v_run) is distinct from
        (select round(sum((x->>'net_pay')::numeric), 2) from jsonb_array_elements(pv->'entries') x) then
       fails := fails || coalesce('[T3b the run''s net is not the preview''s] ', '[T3b failure (message had a NULL part)]');
     end if;
     if (select array_agg(id order by id) from public.km_reimbursements where payroll_run_id = v_run and added_to_payroll)
-         is distinct from (select array_agg(x order by x) from unnest(array[v_k1, v_k2]) x) then
+         is distinct from (select array_agg(x order by x) from unnest(array[v_k1, v_k2, v_k4]) x) then
       fails := fails || coalesce('[T3c the claims marked are not the ones the preview named] ', '[T3c failure (message had a NULL part)]');
     end if;
     if (select d.digest from public.payroll_run_digests d where d.payroll_run_id = v_run) is distinct from public._payroll_compute_digest(pv) then
       fails := fails || coalesce('[T3d the digest saved is not the preview''s] ', '[T3d failure (message had a NULL part)]');
     end if;
-    if (select (a.new_data->>'km_travel')::numeric from public.audit_logs a where a.entity_id = v_run and a.action = 'created') is distinct from round(v_a1 + v_a2, 2) then
+    if (select (a.new_data->>'km_travel')::numeric from public.audit_logs a where a.entity_id = v_run and a.action = 'created') is distinct from round(v_a1 + v_a2 + v_a4, 2) then
       fails := fails || coalesce('[T3e the audit row''s travel] ', '[T3e failure (message had a NULL part)]');
     end if;
   end if;
-  if (select coalesce(added_to_payroll, false) or payroll_run_id is not null from public.km_reimbursements where id = v_k4) then
-    fails := fails || coalesce('[T6b the claim of a worker with nothing payable was marked] ', '[T6b failure (message had a NULL part)]');
+  -- T6b (Q66): the travel-only worker's claim is marked with the run
+  if (select added_to_payroll and payroll_run_id = v_run from public.km_reimbursements where id = v_k4) is not true then
+    fails := fails || coalesce('[T6b the claim of the travel-only worker was not marked with the run] ', '[T6b failure (message had a NULL part)]');
   end if;
 
   -- T4
@@ -196,11 +202,11 @@ begin
     select count(*) into v_n from public.payroll_entries pe
      where pe.payroll_run_id = v_run
        and pe.net_pay is not distinct from round((pg_temp.entry_of(pv3, pe.employee_id)->>'net_pay')::numeric, 2);
-    if v_n <> 2
+    if v_n <> 3
        or (select array_agg(id order by id) from public.km_reimbursements where payroll_run_id = v_run and added_to_payroll)
-            is distinct from (select array_agg(x order by x) from unnest(array[v_k1, v_k2, v_k3]) x)
+            is distinct from (select array_agg(x order by x) from unnest(array[v_k1, v_k2, v_k3, v_k4]) x)
        or (select d.digest from public.payroll_run_digests d where d.payroll_run_id = v_run) is distinct from public._payroll_compute_digest(pv3) then
-      fails := fails || coalesce(format('[T8 the replacement is not what the preview beside the draft showed: %s of 2 entries] ', v_n), '[T8 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[T8 the replacement is not what the preview beside the draft showed: %s of 3 entries] ', v_n), '[T8 failure (message had a NULL part)]');
     end if;
   end if;
   -- a claim recorded after this run was generated
@@ -212,7 +218,8 @@ begin
   update public.payroll_run_digests set digest = public._payroll_compute_digest(public._payroll_run_compute(v_t, v_p0, v_p1, jsonb_build_object('payment_date', v_p1)))
    where payroll_run_id = v_run;
   r := pg_temp.rpc_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run));
-  if coalesce(r->>'error', '') not like 'payroll_run_stale: run %(TRV Worker)%' then
+  if position('TRV Worker' in coalesce(r->>'error', '')) = 0
+     or position('payroll_run_stale' in coalesce(r->>'error', '')) = 0 then
     fails := fails || coalesce(format('[T9 a pre-migration draft with travel, the approval: %s] ', r), '[T9 failure (message had a NULL part)]');
   end if;
   update public.payroll_run_digests set digest = v_dg where payroll_run_id = v_run;
