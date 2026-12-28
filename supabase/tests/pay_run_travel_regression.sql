@@ -53,7 +53,7 @@ do $suite$
 declare
   v_t uuid; v_mgr1 uuid := gen_random_uuid(); v_mgr2 uuid := gen_random_uuid(); v_emp_u uuid := gen_random_uuid();
   v_e1 uuid; v_e2 uuid; v_e3 uuid; v_c uuid; v_s uuid; v_s1 uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
-  v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_dg jsonb; v_a1 numeric; v_a2 numeric; v_a3 numeric; v_a4 numeric; v_run uuid;
+  v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_k6 uuid; v_dg jsonb; v_a1 numeric; v_a2 numeric; v_a3 numeric; v_a4 numeric; v_run uuid;
   base jsonb; pv jsonb; pv2 jsonb; pv3 jsonb; r jsonb; e jsonb; v_n int;
   fails text := '';
 begin
@@ -80,6 +80,8 @@ begin
   values (v_t, 'TRV Second', true, 2, 1, 'part_time', 38) returning id into v_e2;
   insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
   values (v_t, 'TRV Idle', true, 2, 1, 'part_time', 38) returning id into v_e3;
+  insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
+  values (v_t, 'TRV LateFiler', true, 2, 1, 'part_time', 38) returning id into v_e6;
   insert into public.clients (tenant_id, name, segment) values (v_t, 'TRV Participant', 'ndis') returning id into v_c;
   delete from public.schads_pay_rates where tenant_id = v_t;
   insert into public.schads_pay_rates (tenant_id, classification_level, pay_point, description, base_hourly_rate,
@@ -231,12 +233,17 @@ begin
     fails := fails || coalesce(format('[T5 a held claim changed, the approval: %s] ', r), '[T5 failure (message had a NULL part)]');
   end if;
   update public.km_reimbursements set distance_km = distance_km - 1 where id = v_k1;
+  -- a claim filed after the run was generated, for a worker with no entry in the run (Q66 review finding 1): it is
+  -- the next run's and must not fail the approval by adding a worker the saved digest has no entry for
+  insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
+  values (v_t, v_e6, 7, 0.88, 6.16) returning id into v_k6;
   r := pg_temp.rpc_as(v_mgr2, format('select public.approve_payroll_run(%L, %L)', v_run, (select total_net from public.payroll_runs where id = v_run)));
   if r ? 'error' or (select status from public.payroll_runs where id = v_run) is distinct from 'approved' then
     fails := fails || coalesce(format('[T4b the approval with a later claim recorded: %s] ', r), '[T4b failure (message had a NULL part)]');
   end if;
-  if (select coalesce(added_to_payroll, false) or payroll_run_id is not null from public.km_reimbursements where id = v_k5) then
-    fails := fails || coalesce('[T4c the later claim was paid by the run] ', '[T4c failure (message had a NULL part)]');
+  if (select coalesce(bool_or(added_to_payroll), false) or bool_or(payroll_run_id is not null)
+        from public.km_reimbursements where id in (v_k5, v_k6)) then
+    fails := fails || coalesce('[T4c a claim filed after the run was generated was paid by it] ', '[T4c failure (message had a NULL part)]');
   end if;
 
   -- T7

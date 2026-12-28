@@ -10,10 +10,12 @@
 --       as not paid
 --   T2  the digest covers the travel-only workers: a claim recorded after the preview changes only that worker's
 --       digest member
+--   T2b a claim with no amount (Q66 review finding 2) creates no entry and is never marked paid
 --   T3  generate saves what the preview showed: the zero-hour entries, zero-amount super rows, exactly the claims
 --       named marked with the run, the digest equal to the preview's, the run's totals and the audit row's travel
 --   T4  approval re-checks the travel it holds: a held claim whose amount changed makes the run stale naming the
---       worker; restored, a claim filed after the run was generated does not hold up the approval and stays unpaid
+--       worker; restored, a claim filed after the run was generated does not hold up the approval and stays unpaid,
+--       whether it names a worker the run pays (Q52's case) or one with no entry in the run (Q66 review finding 1)
 --   T5  a run whose only entries are travel does not raise 'Nothing payable this period'; a period with nothing at
 --       all still raises it, with the same message as before
 --   T6  an inactive (left) worker is still paid: their travel-only entry is in the preview, the run and the approval
@@ -52,8 +54,8 @@ do $suite$
 declare
   v_t uuid; v_tb uuid; v_tc uuid;
   v_mgr1 uuid := gen_random_uuid(); v_mgr2 uuid := gen_random_uuid(); v_mgrb uuid := gen_random_uuid(); v_mgrc uuid := gen_random_uuid();
-  v_e1 uuid; v_e2 uuid; v_e3 uuid; v_e4 uuid; v_eb uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
-  v_lr uuid; v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_k6 uuid; v_kb uuid;
+  v_e1 uuid; v_e2 uuid; v_e3 uuid; v_e4 uuid; v_e7 uuid; v_e8 uuid; v_eb uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date;
+  v_lr uuid; v_k1 uuid; v_k2 uuid; v_k3 uuid; v_k4 uuid; v_k5 uuid; v_k6 uuid; v_k7 uuid; v_k8 uuid; v_kb uuid;
   v_a1 numeric; v_a2 numeric; v_a3 numeric; v_a4 numeric; v_ab numeric; v_run uuid; v_runb uuid;
   base jsonb; pv jsonb; pv2 jsonb; r jsonb; e jsonb; v_n int; v_msg text;
   fails text := '';
@@ -87,6 +89,10 @@ begin
   values (v_t, 'TRO LeftWorker', false, 2, 1, 'part_time', 38) returning id into v_e3;
   insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
   values (v_t, 'TRO CasualLeave', true, 2, 1, 'casual', 38) returning id into v_e4;
+  insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
+  values (v_t, 'TRO LateFiler', true, 2, 1, 'part_time', 38) returning id into v_e7;
+  insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
+  values (v_t, 'TRO ZeroClaim', true, 2, 1, 'part_time', 38) returning id into v_e8;
   insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
   values (v_tb, 'TRO-B OnlyTravel', true, 2, 1, 'part_time', 38) returning id into v_eb;
   insert into public.clients (tenant_id, name, segment) values (v_t, 'TRO Participant', 'ndis') returning id into v_c;
@@ -169,6 +175,16 @@ begin
   delete from public.km_reimbursements where id = v_k5;
   pv := pg_temp.rpc_as(v_mgr1, format('select public.preview_payroll_run(%L, %L, %L)', v_p0, v_p1, v_p1));
 
+  -- T2b (Q66 review finding 2): a claim with no amount creates no entry and is never marked paid
+  insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
+  values (v_t, v_e8, 0, 0.88, 0) returning id into v_k8;
+  pv2 := pg_temp.rpc_as(v_mgr1, format('select public.preview_payroll_run(%L, %L, %L)', v_p0, v_p1, v_p1));
+  if pv2 ? 'error'
+     or jsonb_array_length(pv2->'entries') is distinct from 4
+     or pg_temp.entry_of(pv2, v_e8) is not null then
+    fails := fails || coalesce(format('[T2b a zero-amount claim created an entry: %s] ', pv2->>'error'), '[T2b failure (message had a NULL part)]');
+  end if;
+
   -- T3: generate pays what the preview showed
   r := pg_temp.rpc_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L)', v_p0, v_p1, v_p1));
   v_run := (r->>'run_id')::uuid;
@@ -212,6 +228,10 @@ begin
          is distinct from round(v_a1 + v_a2 + v_a3 + v_a4, 2) then
       fails := fails || coalesce('[T3h the audit row''s travel] ', '[T3h failure (message had a NULL part)]');
     end if;
+    -- the zero-amount claim is not in the run and not marked paid
+    if (select coalesce(added_to_payroll, false) or payroll_run_id is not null from public.km_reimbursements where id = v_k8) then
+      fails := fails || coalesce('[T3i the zero-amount claim was marked paid] ', '[T3i failure (message had a NULL part)]');
+    end if;
   end if;
 
   -- T4: approval re-checks the travel it holds (total_amount follows distance_km, so move the km)
@@ -222,15 +242,20 @@ begin
     fails := fails || coalesce(format('[T4 a held claim changed, the approval: %s] ', r), '[T4 failure (message had a NULL part)]');
   end if;
   update public.km_reimbursements set distance_km = distance_km - 1 where id = v_k1;
-  -- a claim filed after the run was generated: not in the run, does not hold up the approval
+  -- a claim filed after the run was generated, naming a worker the run already pays (Q52's case)
   insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
   values (v_t, v_e3, 4, 0.88, 3.52) returning id into v_k6;
+  -- a claim filed after the run was generated for a worker with no entry in it (Q66 review finding 1): it is the
+  -- next run's, and it must not hold up the approval by adding a worker the saved digest has no entry for
+  insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
+  values (v_t, v_e7, 7, 0.88, 6.16) returning id into v_k7;
   r := pg_temp.rpc_as(v_mgr2, format('select public.approve_payroll_run(%L, %L)', v_run, (select total_net from public.payroll_runs where id = v_run)));
   if r ? 'error' or (select status from public.payroll_runs where id = v_run) is distinct from 'approved' then
-    fails := fails || coalesce(format('[T4b the approval with a later claim recorded: %s] ', r), '[T4b failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[T4b the approval with later claims recorded: %s] ', r), '[T4b failure (message had a NULL part)]');
   end if;
-  if (select coalesce(added_to_payroll, false) or payroll_run_id is not null from public.km_reimbursements where id = v_k6) then
-    fails := fails || coalesce('[T4c the later claim was paid by the run] ', '[T4c failure (message had a NULL part)]');
+  if (select coalesce(bool_or(added_to_payroll), false) or bool_or(payroll_run_id is not null)
+        from public.km_reimbursements where id in (v_k6, v_k7)) then
+    fails := fails || coalesce('[T4c a claim filed after the run was generated was paid by it] ', '[T4c failure (message had a NULL part)]');
   end if;
 
   -- T5: a run whose only entries are travel; and an empty period still refuses
@@ -279,22 +304,32 @@ begin
   raise notice 'pay_run_travel_only_regression: all pins hold';
 end $suite$;
 
--- ---- P: the migration's in-place patches also apply to a function stored with CRLF line endings ------------------
--- Production's copies of many functions carry CRLF; the migration normalises the fetched definition to LF before it
--- counts and applies its anchors. Here the patched _payroll_run_compute is put back as it was before the migration,
--- stored with CRLF, and the migration's patch rows are run on it again (copied from the migration: keep them in
--- step); each must apply and give back exactly the function the migration produced.
+-- ---- P: the migration's in-place patches also apply to functions stored with CRLF line endings ------------------
+-- Production's copies of many functions carry CRLF; the migration normalises each fetched definition to LF before it
+-- counts and applies its anchors. Here the patched functions are put back as they were before the migration, stored
+-- with CRLF, and the migration's patch rows are run on them again (copied from the migration: keep them in step);
+-- each must apply and give back exactly the functions the migration produced.
 do $$
 declare
-  p record; d text; v_n int; v_def text;
+  p record; d text; v_n int; v_def text; v_def_a text;
   fails text := '';
 begin
   select pg_get_functiondef('public._payroll_run_compute(uuid,date,date,jsonb)'::regprocedure) into v_def;
-  create temp table q66_orig (def text) on commit drop;
-  insert into q66_orig values (v_def);
+  select pg_get_functiondef('public.approve_payroll_run(uuid,numeric)'::regprocedure) into v_def_a;
   -- unapply each patch, in reverse order, and store the function with CRLF
   for p in select * from (values
-    (4,
+    (5, 'public.approve_payroll_run(uuid,numeric)',
+$a5$  -- Q66: worked out again for this run only: travel_run narrows the run's travel-only workers to the claims this
+  -- run holds, so a claim filed after the run was generated (for a worker the run pays nothing else) is left for the
+  -- next run instead of failing the approval as a worker the digest has no entry for
+  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, v_run.period_start, v_run.period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', v_run.payment_date, 'travel_run', _run_id))),
+           v_tenant, v_run.period_start, v_run.period_end, _run_id);
+$a5$,
+$b5$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, v_run.period_start, v_run.period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', v_run.payment_date))), v_tenant, v_run.period_start, v_run.period_end, _run_id);
+$b5$),
+    (4, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $a4$    -- a casual with nothing but leave this period: no entry (no $0 payslip); the leave is listed on the run instead.
     -- Q66: but one whose travel the run works out gets an entry, so the travel is paid
     IF w.grp = 1 AND w.emp_type = 'casual' AND NOT w.owed_cancellation AND NOT (v_travel_emp ? w.id::text) THEN
@@ -302,11 +337,12 @@ $a4$,
 $b4$    -- a casual with nothing but leave this period: no entry (no $0 payslip); the leave is listed on the run instead
     IF w.grp = 1 AND w.emp_type = 'casual' AND NOT w.owed_cancellation THEN
 $b4$),
-    (3,
+    (3, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $a3$    ), tv AS (
-      -- Q66: workers owed travel only (the claims a run pays)
+      -- Q66: workers owed travel only (the claims a run works out, with an amount; opts.travel_run narrows it, at approval)
       SELECT t.employee_id
-        FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, NULL) t
+        FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, v_travel_run) t
+       WHERE t.total_amount > 0
        GROUP BY 1
     ), who AS (
       SELECT employee_id, 0 AS grp, ord::numeric AS o, NULL::date AS d FROM att
@@ -325,12 +361,15 @@ $b3$    ), who AS (
        WHERE employee_id NOT IN (SELECT employee_id FROM att) AND employee_id NOT IN (SELECT employee_id FROM lv)
     )
 $b3$),
-    (2,
-$a2$  -- Q66: the workers whose travel claims this run works out (every claim not yet paid, or held by a draft of this same
-  -- period, as _payroll_travel_claims lists them). A worker whose only money this period is such a claim still gets an
-  -- entry: left out, they were in no run at all and the travel was never paid.
+    (2, 'public._payroll_run_compute(uuid,date,date,jsonb)',
+$a2$  -- Q66: the workers whose travel claims this run works out (those with an amount: every claim not yet paid, or
+  -- held by a draft of this same period, as _payroll_travel_claims lists them). opts.travel_run narrows the list to
+  -- one run's claims: the approval works the run out again, and a claim filed after the run was generated must not add
+  -- a worker the saved digest has no entry for (that claim is the next run's).
+  v_travel_run := CASE WHEN v_opts ? 'travel_run' THEN nullif(v_opts->>'travel_run', '')::uuid END;
   SELECT coalesce(jsonb_agg(employee_id), '[]'::jsonb) INTO v_travel_emp
-    FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, NULL);
+    FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, v_travel_run) t
+   WHERE t.total_amount > 0;
 
   -- 3.5 and 3.6: the workers, in the order they first appear; then those on leave only, then those owed cancellation pay
   -- only; then those owed travel only; less those paid by their subcontractor. Their classification: a confirmed
@@ -341,49 +380,51 @@ $b2$  -- 3.5 and 3.6: the workers, in the order they first appear; then those on
   -- only; less those paid by their subcontractor. Their classification: a confirmed mapping, else the employee record.
   FOR w IN
 $b2$),
-    (1,
+    (1, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $a1$  v_bj jsonb; v_entry jsonb; v_entries jsonb := '[]'::jsonb;
-  v_travel_emp jsonb := '[]'::jsonb;
+  v_travel_emp jsonb := '[]'::jsonb; v_travel_run uuid;
 $a1$,
 $b1$  v_bj jsonb; v_entry jsonb; v_entries jsonb := '[]'::jsonb;
 $b1$)
-  ) as t(n, applied, original) order by n desc loop
-    d := replace(pg_get_functiondef('public._payroll_run_compute(uuid,date,date,jsonb)'::regprocedure), E'\r\n', E'\n');
+  ) as t(n, fn, applied, original) order by n desc loop
+    d := replace(pg_get_functiondef(p.fn::regprocedure), E'\r\n', E'\n');
     if position(p.applied in d) = 0 then
-      fails := fails || coalesce(format('[P1 patch %s is not in the function to take out] ', p.n), '[P1 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P1 patch %s is not in %s to take out] ', p.n, p.fn), '[P1 failure (message had a NULL part)]');
       continue;
     end if;
     execute replace(replace(d, p.applied, p.original), E'\n', E'\r\n');
-    if position(E'\r' in (select pr.prosrc from pg_proc pr
-                            where pr.oid = 'public._payroll_run_compute(uuid,date,date,jsonb)'::regprocedure)) = 0 then
-      fails := fails || coalesce(format('[P1 patch %s did not leave the function stored with CRLF] ', p.n), '[P1 failure (message had a NULL part)]');
+    if position(E'\r' in (select pr.prosrc from pg_proc pr where pr.oid = p.fn::regprocedure)) = 0 then
+      fails := fails || coalesce(format('[P1 patch %s did not leave %s stored with CRLF] ', p.n, p.fn), '[P1 failure (message had a NULL part)]');
     end if;
   end loop;
-  -- the migration's patch rows, on the CRLF copy
+  -- the migration's patch rows, on the CRLF copies
   for p in select * from (values
-    (1,
+    (1, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $o1$  v_bj jsonb; v_entry jsonb; v_entries jsonb := '[]'::jsonb;
 $o1$,
 $n1$  v_bj jsonb; v_entry jsonb; v_entries jsonb := '[]'::jsonb;
-  v_travel_emp jsonb := '[]'::jsonb;
+  v_travel_emp jsonb := '[]'::jsonb; v_travel_run uuid;
 $n1$),
-    (2,
+    (2, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $o2$  -- 3.5 and 3.6: the workers, in the order they first appear; then those on leave only, then those owed cancellation pay
   -- only; less those paid by their subcontractor. Their classification: a confirmed mapping, else the employee record.
   FOR w IN
 $o2$,
-$n2$  -- Q66: the workers whose travel claims this run works out (every claim not yet paid, or held by a draft of this same
-  -- period, as _payroll_travel_claims lists them). A worker whose only money this period is such a claim still gets an
-  -- entry: left out, they were in no run at all and the travel was never paid.
+$n2$  -- Q66: the workers whose travel claims this run works out (those with an amount: every claim not yet paid, or
+  -- held by a draft of this same period, as _payroll_travel_claims lists them). opts.travel_run narrows the list to
+  -- one run's claims: the approval works the run out again, and a claim filed after the run was generated must not add
+  -- a worker the saved digest has no entry for (that claim is the next run's).
+  v_travel_run := CASE WHEN v_opts ? 'travel_run' THEN nullif(v_opts->>'travel_run', '')::uuid END;
   SELECT coalesce(jsonb_agg(employee_id), '[]'::jsonb) INTO v_travel_emp
-    FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, NULL);
+    FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, v_travel_run) t
+   WHERE t.total_amount > 0;
 
   -- 3.5 and 3.6: the workers, in the order they first appear; then those on leave only, then those owed cancellation pay
   -- only; then those owed travel only; less those paid by their subcontractor. Their classification: a confirmed
   -- mapping, else the employee record.
   FOR w IN
 $n2$),
-    (3,
+    (3, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $o3$    ), who AS (
       SELECT employee_id, 0 AS grp, ord::numeric AS o, NULL::date AS d FROM att
       UNION ALL SELECT employee_id, 1, NULL, first_day FROM lv WHERE employee_id NOT IN (SELECT employee_id FROM att)
@@ -392,9 +433,10 @@ $o3$    ), who AS (
     )
 $o3$,
 $n3$    ), tv AS (
-      -- Q66: workers owed travel only (the claims a run pays)
+      -- Q66: workers owed travel only (the claims a run works out, with an amount; opts.travel_run narrows it, at approval)
       SELECT t.employee_id
-        FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, NULL) t
+        FROM public._payroll_travel_claims(_tenant, _period_start, _period_end, v_travel_run) t
+       WHERE t.total_amount > 0
        GROUP BY 1
     ), who AS (
       SELECT employee_id, 0 AS grp, ord::numeric AS o, NULL::date AS d FROM att
@@ -406,32 +448,46 @@ $n3$    ), tv AS (
          AND employee_id NOT IN (SELECT employee_id FROM cx)
     )
 $n3$),
-    (4,
+    (4, 'public._payroll_run_compute(uuid,date,date,jsonb)',
 $o4$    -- a casual with nothing but leave this period: no entry (no $0 payslip); the leave is listed on the run instead
     IF w.grp = 1 AND w.emp_type = 'casual' AND NOT w.owed_cancellation THEN
 $o4$,
 $n4$    -- a casual with nothing but leave this period: no entry (no $0 payslip); the leave is listed on the run instead.
     -- Q66: but one whose travel the run works out gets an entry, so the travel is paid
     IF w.grp = 1 AND w.emp_type = 'casual' AND NOT w.owed_cancellation AND NOT (v_travel_emp ? w.id::text) THEN
-$n4$)
-  ) as t(n, old, new) order by n loop
-    d := replace(pg_get_functiondef('public._payroll_run_compute(uuid,date,date,jsonb)'::regprocedure), E'\r\n', E'\n');
+$n4$),
+    (5, 'public.approve_payroll_run(uuid,numeric)',
+$o5$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, v_run.period_start, v_run.period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', v_run.payment_date))), v_tenant, v_run.period_start, v_run.period_end, _run_id);
+$o5$,
+$n5$  -- Q66: worked out again for this run only: travel_run narrows the run's travel-only workers to the claims this
+  -- run holds, so a claim filed after the run was generated (for a worker the run pays nothing else) is left for the
+  -- next run instead of failing the approval as a worker the digest has no entry for
+  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, v_run.period_start, v_run.period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', v_run.payment_date, 'travel_run', _run_id))),
+           v_tenant, v_run.period_start, v_run.period_end, _run_id);
+$n5$)
+  ) as t(n, fn, old, new) order by n loop
+    d := replace(pg_get_functiondef(p.fn::regprocedure), E'\r\n', E'\n');
     if position(p.new in d) > 0 then continue; end if;
     v_n := (length(d) - length(replace(d, p.old, ''))) / length(p.old);
     if v_n <> 1 then
-      fails := fails || coalesce(format('[P2 patch %s matched %s time(s) on the CRLF copy, wanted 1] ', p.n, v_n), '[P2 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P2 patch %s matched %s time(s) on the CRLF copy of %s, wanted 1] ', p.n, v_n, p.fn), '[P2 failure (message had a NULL part)]');
       continue;
     end if;
     execute replace(d, p.old, p.new);
   end loop;
-  -- the function is the migration's result again
+  -- both functions are the migration's result again
   if pg_get_functiondef('public._payroll_run_compute(uuid,date,date,jsonb)'::regprocedure) is distinct from v_def then
-    fails := fails || coalesce('[P3 the CRLF copy, patched again, differs from the migration''s result] ', '[P3 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P3 the CRLF copy of _payroll_run_compute, patched again, differs from the migration''s result] ', '[P3 failure (message had a NULL part)]');
+  end if;
+  if pg_get_functiondef('public.approve_payroll_run(uuid,numeric)'::regprocedure) is distinct from v_def_a then
+    fails := fails || coalesce('[P3 the CRLF copy of approve_payroll_run, patched again, differs from the migration''s result] ', '[P3 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'pay_run_travel_only_regression (P) FAILED: %', coalesce(fails, '(a failure message was NULL)');
   end if;
-  raise notice 'pay_run_travel_only_regression (P): the patches apply to a CRLF copy';
+  raise notice 'pay_run_travel_only_regression (P): the patches apply to CRLF copies';
 end $$;
 
 rollback;
