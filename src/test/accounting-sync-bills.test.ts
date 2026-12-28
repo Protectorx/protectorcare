@@ -20,7 +20,7 @@ describe("accounting sync: bills are not sales invoices", () => {
 
   it("leaves bills out of the push, twice over, and counts them", () => {
     const push = section("// ── PUSH ── unsynced local invoices", "// ── PUSH (subcontractor)");
-    expect(push).toContain('.not("invoice_type", "in", BILL_INVOICE_TYPES_FILTER)');
+    expect(push).toContain('.not("invoice_type", "in", NON_SALE_INVOICE_TYPES_FILTER)');
     expect(push).toMatch(/if \(isBillInvoiceType\(inv\.invoice_type\)\) continue;[\s\S]*adapter\.pushInvoice/);
     expect(push).toContain('.in("invoice_type", [...BILL_INVOICE_TYPES])');
     expect(sync).toContain("billsLeftOut: billsLeftOut ?? 0");
@@ -28,6 +28,6 @@ describe("accounting sync: bills are not sales invoices", () => {
 
   it("pulls no status back onto a bill", () => {
     const pull = section("// ── PULL ──", "const summary");
-    expect(pull).toContain('.not("invoice_type", "in", BILL_INVOICE_TYPES_FILTER)');
+    expect(pull).toContain('.not("invoice_type", "in", NON_SALE_INVOICE_TYPES_FILTER)');
   });
 });

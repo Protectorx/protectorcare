@@ -135,6 +135,35 @@ export const quickbooksAdapter: AccountingAdapter = {
     if (!r.ok) return null;
     return (await r.json().catch(() => null))?.Invoice?.Id ?? null;
   },
+  // A customer credit memo, so a local credit note is booked as a credit, not a sale (Q73). The local
+  // lines are negative; a QuickBooks credit memo's amounts are positive.
+  async pushCreditNote(env, accessToken, conn, inv: InvoiceInput): Promise<string | null> {
+    const realmId = conn.external_org_id;
+    const customerId = await resolveCustomer(accessToken, realmId, inv.contact_name);
+    const itemId = await resolveItem(accessToken, realmId);
+    if (!customerId || !itemId) return null;
+    const taxCode = Deno.env.get("QBO_TAX_CODE"); // operator's AU tax code, if configured
+    const line = inv.lines.map((l) => {
+      const qty = Math.abs(Number(l.quantity) || 0), unit = Math.abs(Number(l.unit_price) || 0);
+      return {
+        DetailType: "SalesItemLineDetail", Amount: Math.round(qty * unit * 100) / 100,
+        Description: (l.description || "Credit").slice(0, 4000),
+        SalesItemLineDetail: {
+          ItemRef: { value: itemId }, Qty: qty, UnitPrice: unit,
+          ...(taxCode ? { TaxCodeRef: { value: taxCode } } : { TaxCodeRef: { value: isGstFree(l.gst_treatment) ? "NON" : "TAX" } }),
+        },
+      };
+    });
+    const payload: any = {
+      CustomerRef: { value: customerId },
+      DocNumber: (inv.invoice_number || "").slice(0, 21) || undefined,
+      TxnDate: isoDate(inv.issued_date),
+      GlobalTaxCalculation: "TaxExcluded", Line: line,
+    };
+    const r = await qapi(accessToken, realmId, "/creditmemo", { method: "POST", body: JSON.stringify(payload) });
+    if (!r.ok) return null;
+    return (await r.json().catch(() => null))?.CreditMemo?.Id ?? null;
+  },
   async pullStatuses(_env, accessToken, conn, ids): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const realmId = conn.external_org_id;

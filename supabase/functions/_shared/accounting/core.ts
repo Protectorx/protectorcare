@@ -46,6 +46,11 @@ export interface AccountingAdapter {
   resolveOrg(accessToken: string, params: URLSearchParams): Promise<OrgRef | null>;
   /** Create the invoice in the provider (as a draft where supported); return its external id or null. */
   pushInvoice(env: AccountingEnv, accessToken: string, conn: any, inv: InvoiceInput): Promise<string | null>;
+  /** Create a credit note in the provider (as a draft where supported); return its external id or null.
+   *  `inv.lines` carry the local credit note's negative amounts; each adapter maps them to its provider's
+   *  convention (Xero ACCRECCREDIT and the QuickBooks credit memo take positive amounts, MYOB's credit is
+   *  a negative service sale). */
+  pushCreditNote(env: AccountingEnv, accessToken: string, conn: any, inv: InvoiceInput): Promise<string | null>;
   /** externalId -> local status ('paid'|'sent'|'cancelled') for the given ids. */
   pullStatuses(env: AccountingEnv, accessToken: string, conn: any, externalIds: string[]): Promise<Record<string, string>>;
   /** Post the remittance's paid amount as a payment against its invoice, into the mapped bank account. */
