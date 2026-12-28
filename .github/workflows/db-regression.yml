@@ -129,6 +129,7 @@ jobs:
             ndis_claim_money_regression.sql \
             km_reimbursement_regression.sql \
             sleepover_period_guard_regression.sql \
+            sleepover_period_edges_regression.sql \
             incident_closure_regression.sql \
             restrictive_practice_approval_regression.sql \
             ndis_claim_deadline_regression.sql \
