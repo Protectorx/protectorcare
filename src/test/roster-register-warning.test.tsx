@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
-import { findingText, findingsByWorker, registerFlags, rosterNotice, swapRegisterWarnings, workerFindings } from "@/lib/register-findings";
+import { findingText, findingsByWorker, registerFlags, rosterNotice, swapRegisterWarnings, workerFindings, assignmentNotice, ecTeamNotice } from "@/lib/register-findings";
 import RegisterFindingNotice from "@/components/schedule/RegisterFindingNotice";
 
 type Row = Parameters<typeof findingsByWorker>[0][number];
@@ -88,5 +88,30 @@ describe("the add-shift dialog", () => {
     expect(dialog).toContain("{workerId && <RegisterFindingNotice findings={registerFindings.get(workerId) ?? []} />}");
     expect(dialog).toContain("const registerBlocks = !!workerId && (registerFindings.get(workerId) ?? []).some((f) => f.blocks);");
     expect(dialog).toContain("|| !!screeningBlock || registerBlocks || clashBlocks ||");
+  });
+});
+
+describe("Q41: the Assign Workers dialog and the early childhood team picker", () => {
+  const ban = { register: "ndis_act" as const, checkedOn: "2026-12-12", actions: ["banning_order"], blocks: true };
+  it("says why in each picker's words", () => {
+    expect(assignmentNotice([ban])).toEqual({ kind: "block", text: "This worker can't be assigned: Banning order in force (NDIS Act 2013, checked 12 Dec 2026). Choose another worker." });
+    expect(ecTeamNotice([ban])?.text).toMatch(/^This worker can't be added to this child's early childhood team: Banning order in force/);
+    // a record that is not a banning order in force still only warns, in each picker's words
+    const notice = { register: "ndis_act" as const, checkedOn: "2026-12-12", actions: ["compliance_notice"], blocks: false };
+    expect(assignmentNotice([notice])?.text).toMatch(/You can still assign them; review it first\.$/);
+    expect(ecTeamNotice([notice])?.text).toMatch(/You can still add them; review it first\.$/);
+    expect(assignmentNotice([])).toBeNull();
+  });
+  it("shows the picker's wording through the shared notice", () => {
+    render(<RegisterFindingNotice findings={[ban]} past="assigned" base="assign" />);
+    expect(screen.getByRole("alert").textContent).toBe("This worker can't be assigned: Banning order in force (NDIS Act 2013, checked 12 Dec 2026). Choose another worker.");
+  });
+  it("the pickers read the same findings hook and refuse with the reason", () => {
+    const assign = readFileSync(join(process.cwd(), "src/components/client-management/AssignWorkerDialog.tsx"), "utf8");
+    expect(assign).toContain('past="assigned" base="assign"');
+    expect(assign).toContain('useRegisterFindings()');
+    const team = readFileSync(join(process.cwd(), "src/components/early-childhood/EcTeamSection.tsx"), "utf8");
+    expect(team).toContain(`past="added to this child's early childhood team" base="add"`);
+    expect(team).toContain('useRegisterFindings()');
   });
 });

@@ -507,7 +507,10 @@ begin
        -- read only: the team members to notify, after a staff-or-key-worker check
        'open_ec_team_report(uuid,date,date,text)',
        -- read only, service_role only: the team for a finalised report, called by finalise_ec_team_report after its checks
-       '_ec_collate(uuid)');
+       '_ec_collate(uuid)',
+       -- Q41: read only (a count by employee_id) for the managers' notice when a banning order is recorded; the
+       -- function itself admits office staff only and never writes the table
+       'record_register_check(text,uuid,text,date,text,date,text[],boolean,text,uuid,text,boolean)');
   perform pg_temp.sa_expect('G no other SECURITY DEFINER function reads or writes the table', coalesce(v_bad, '-'), '-');
   -- and of those, only the listed writers write it, each behind is_tenant_staff
   select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_bad

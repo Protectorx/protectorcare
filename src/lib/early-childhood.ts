@@ -165,6 +165,7 @@ export function ecError(message: string | null | undefined): string {
   const known: Array<[RegExp, string]> = [
     [/ec_not_staff/, "Only a manager or administrator can change the child's team."],
     [/ec_worker_inactive/, "This person's employee record is inactive: they can only be taken off the team or stop being key worker."],
+    [/ec_banning_order_in_force/, "A banning order is in force against this worker: they cannot join a child's early childhood team or be named key worker."],
     [/ec_not_lead/, "Only the child's key worker, a manager or an administrator can do this."],
     [/ec_not_team_member/, "You are not on this child's early childhood team."],
     [/ec_no_discipline/, "Your discipline is not recorded on this child's team. Ask the office to add it."],

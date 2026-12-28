@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
 const toastFns = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), toastFns) }));
+// Q41: EcTeamSection reads register findings; these tests pin the server's answers, so the findings map is empty.
+vi.mock("@/hooks/use-register-findings", () => ({ useRegisterFindings: () => new Map() }));
 vi.mock("@/integrations/supabase/client", () => {
   const builder = (table: string) => {
     const p: unknown = new Proxy({}, {

@@ -1,9 +1,11 @@
-// The chosen worker's register check findings, in the add-shift dialog (Q22): why they are refused, or a warning.
+// The chosen worker's register check findings (Q22): why they are refused, or a warning. Q41: the same notice, with
+// the picker's own wording, in the Assign Workers dialog and the early childhood team's add-practitioner picker.
 import { AlertTriangle, Ban } from "lucide-react";
-import { rosterNotice, type RegisterFinding } from "@/lib/register-findings";
+import { workerNotice, type RegisterFinding } from "@/lib/register-findings";
 
-export default function RegisterFindingNotice({ findings }: { findings: RegisterFinding[] }) {
-  const n = rosterNotice(findings);
+export default function RegisterFindingNotice({ findings, past = "rostered", base = "roster" }:
+  { findings: RegisterFinding[]; past?: string; base?: string }) {
+  const n = workerNotice(findings, past, base);
   if (!n) return null;
   const block = n.kind === "block";
   return (
