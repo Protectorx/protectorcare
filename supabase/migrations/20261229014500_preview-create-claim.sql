@@ -12,20 +12,24 @@
 --     changed, and saves nothing. A caller that sends nothing (the Rust API, older clients) keeps today's behaviour.
 --   - the Payroll page passes the digest of the preview it showed (src/lib/payroll-server.ts, src/pages/Payroll.tsx).
 --
--- Patched in place on the live definitions (LF-normalised first: production stores many function bodies with CRLF;
--- each anchor must occur exactly once, a patch already applied is skipped). Q53's period-end check (20261226152100)
--- and Q52's travel (20261226151900) are in the anchor text; Q66 (20261228164400) does not touch these two functions,
--- so the patches apply in either order — in version order Q66's runs first and changes only _payroll_run_compute and
--- approve_payroll_run. The new argument has a DEFAULT, so existing callers (four arguments) keep working, and the
--- function keeps its grants and owner.
+-- The two in-place text patches are on the live definitions (LF-normalised first: production stores many function
+-- bodies with CRLF; each anchor must occur exactly once, a patch already applied is skipped). Q53's period-end check
+-- (20261226152100) and Q52's travel (20261226151900) are in the anchor text; Q66 (20261228164400) does not touch these
+-- two functions, so the patches apply in either order — in version order Q66's runs first and changes only
+-- _payroll_run_compute and approve_payroll_run.
+--
+-- CREATE OR REPLACE cannot add a parameter, so the new argument is added by dropping generate_payroll_run and
+-- recreating it from its own patched text with only the signature changed (as 20261225003300 did for the credential
+-- checks); its grants are given back. The single 5-argument form (the argument DEFAULTs to NULL) serves the old
+-- four-argument calls too.
 
+-- 1-3. the preview names what it showed; generate compares the run it works out against it
 do $$
-declare r record; d text; n int; m int;
+declare r record; d text; n int; m int; f regprocedure;
 begin
   for r in
     select * from (values
-      -- 1. the preview names what it showed, so generate can compare against it
-      (1, 'public.preview_payroll_run'::regproc,
+      (1, 'public.preview_payroll_run(date,date,date)', 'public.preview_payroll_run(date,date,date)',
 $o1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
                 || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
            public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$o1$,
@@ -34,13 +38,11 @@ $n1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end +
            public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb))
            -- Q67: the digest of what the manager is shown, so generate can refuse a run that differs from the preview reviewed
            || jsonb_build_object('preview_digest', public._payroll_compute_digest(v_out));$n1$),
-      -- 2. generate's working variables for the comparison
-      (2, 'public.generate_payroll_run'::regproc,
+      (2, 'public.generate_payroll_run(date,date,date,uuid)', 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
 $o2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$o2$,
 $n2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;
   v_digest jsonb; v_changed text; -- Q67: comparing the run against the preview the manager reviewed$n2$),
-      -- 3. the run must be the one previewed: refuse, naming the workers whose pay changed, and save nothing
-      (3, 'public.generate_payroll_run'::regproc,
+      (3, 'public.generate_payroll_run(date,date,date,uuid)', 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
 $o3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
            jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$o3$,
 $n3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
@@ -58,26 +60,21 @@ $n3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _
       RAISE EXCEPTION 'payroll_run_changed: pay changed since it was previewed (%): preview it again, then create the run',
         coalesce(v_changed, 'a worker') USING errcode = 'check_violation';
     END IF;
-  END IF;$n3$),
-      -- 4. the new last argument (DEFAULT NULL: callers that send nothing keep today's behaviour)
-      (4, 'public.generate_payroll_run'::regproc,
-$o4$_payment_date date DEFAULT NULL,
-                                                       _replace_draft_id uuid DEFAULT NULL)$o4$,
-$n4$_payment_date date DEFAULT NULL,
-                                                       _replace_draft_id uuid DEFAULT NULL,
-                                                       _expected_preview jsonb DEFAULT NULL)$n4$)
-    ) as t(ord, fn, old, new)
+  END IF;$n3$)
+    ) as t(ord, sig, sig2, old, new)
     order by ord
   loop
-    d := replace(pg_get_functiondef(r.fn), E'\r\n', E'\n');
+    f := coalesce(to_regprocedure(r.sig), to_regprocedure(r.sig2));
+    if f is null then
+      raise exception 'Q67: patch % found no function %', r.ord, r.sig;
+    end if;
+    d := replace(pg_get_functiondef(f), E'\r\n', E'\n');
     r.old := replace(r.old, E'\r\n', E'\n');
     r.new := replace(r.new, E'\r\n', E'\n');
     -- already applied: the new text once, and the old text only where the new text itself holds it
     m := (length(d) - length(replace(d, r.new, ''))) / length(r.new);
     continue when m = 1 and (length(d) - length(replace(d, r.old, ''))) / length(r.old)
                   = (length(r.new) - length(replace(r.new, r.old, ''))) / length(r.old);
-    -- the signature patch's old text does not survive inside its new text: check it directly
-    continue when r.ord = 4 and position('_expected_preview jsonb' in d) > 0;
     n := (length(d) - length(replace(d, r.old, ''))) / length(r.old);
     if n <> 1 then
       raise exception 'Q67: patch % expected 1 match, found %', r.ord, n;
@@ -86,24 +83,50 @@ $n4$_payment_date date DEFAULT NULL,
   end loop;
 end $$;
 
--- CRLF probe: production stores many function bodies with CRLF line endings, and a patch that only matches LF text
--- would fail there (C17). Revert each patch, store the reverted function with CRLF endings, and check the patch still
--- applies to that; then leave the function with LF endings again.
+-- 4. the new last argument: recreate generate_payroll_run from its own patched text, only the signature changed (a
+--    re-run finds only the 5-argument form and does nothing)
+do $$
+declare
+  v_4 regprocedure := to_regprocedure('public.generate_payroll_run(date,date,date,uuid)');
+  d text;
+begin
+  if v_4 is null then
+    return;  -- already the 5-argument form (re-run)
+  end if;
+  d := replace(pg_get_functiondef(v_4), E'\r\n', E'\n');
+  if position('public.generate_payroll_run(_period_start date, _period_end date, _payment_date date DEFAULT NULL::date, _replace_draft_id uuid DEFAULT NULL::uuid)'
+              in d) = 0 then
+    raise exception 'Q67: generate_payroll_run''s signature does not read back as expected; nothing was dropped';
+  end if;
+  d := replace(d,
+    'public.generate_payroll_run(_period_start date, _period_end date, _payment_date date DEFAULT NULL::date, _replace_draft_id uuid DEFAULT NULL::uuid)',
+    'public.generate_payroll_run(_period_start date, _period_end date, _payment_date date DEFAULT NULL::date, _replace_draft_id uuid DEFAULT NULL::uuid, _expected_preview jsonb DEFAULT NULL)');
+  execute 'drop function if exists public.generate_payroll_run(date,date,date,uuid)';
+  execute 'drop function if exists public.generate_payroll_run(date,date,date,uuid,jsonb)';
+  execute d;
+end $$;
+revoke all on function public.generate_payroll_run(date,date,date,uuid,jsonb) from public, anon;
+grant execute on function public.generate_payroll_run(date,date,date,uuid,jsonb) to authenticated, service_role;
+
+-- CRLF probe: production stores many function bodies with CRLF line endings, and a patch that only matched LF text
+-- would fail there (C17). Revert the text patches, store the reverted functions with CRLF endings, and check the
+-- patches still apply to those; then restore LF endings and re-apply. (The signature step normalises line endings
+-- itself, so it needs no probe.)
 do $$
 declare r record; d text; n int;
 begin
   for r in
     select * from (values
-      (1, 'public.preview_payroll_run'::regproc,
+      (1, 'public.preview_payroll_run(date,date,date)',
 $p1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
                 || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
-           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));
+           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb))
            -- Q67: the digest of what the manager is shown, so generate can refuse a run that differs from the preview reviewed
-           || jsonb_build_object('preview_digest', public._payroll_compute_digest(v_out));$p1$,
-      (2, 'public.generate_payroll_run'::regproc,
+           || jsonb_build_object('preview_digest', public._payroll_compute_digest(v_out));$p1$),
+      (2, 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
 $p2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;
   v_digest jsonb; v_changed text; -- Q67: comparing the run against the preview the manager reviewed$p2$),
-      (3, 'public.generate_payroll_run'::regproc,
+      (3, 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
 $p3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
            jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);
 
@@ -119,15 +142,11 @@ $p3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _
       RAISE EXCEPTION 'payroll_run_changed: pay changed since it was previewed (%): preview it again, then create the run',
         coalesce(v_changed, 'a worker') USING errcode = 'check_violation';
     END IF;
-  END IF;$p3$),
-      (4, 'public.generate_payroll_run'::regproc,
-$p4$_payment_date date DEFAULT NULL,
-                                                       _replace_draft_id uuid DEFAULT NULL,
-                                                       _expected_preview jsonb DEFAULT NULL)$p4$)
-    ) as t(ord, fn, applied)
-    order by ord desc  -- the signature reverts last, so the lookups below resolve throughout
+  END IF;$p3$)
+    ) as t(ord, sig, applied)
+    order by ord desc  -- revert the body changes before the declare they use, so each reverted function still compiles
   loop
-    d := replace(pg_get_functiondef(r.fn), E'\r\n', E'\n');
+    d := replace(pg_get_functiondef(to_regprocedure(r.sig)), E'\r\n', E'\n');
     n := (length(d) - length(replace(d, r.applied, ''))) / length(r.applied);
     if n <> 1 then
       raise exception 'Q67 CRLF probe: patch % expected 1 applied match, found %', r.ord, n;
@@ -141,32 +160,39 @@ $p4$_payment_date date DEFAULT NULL,
     elsif r.ord = 2 then
       execute replace(replace(d, r.applied,
         $u2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$u2$), E'\n', E'\r\n');
-    elsif r.ord = 3 then
+    else
       execute replace(replace(d, r.applied,
         $u3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
            jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$u3$), E'\n', E'\r\n');
-    else
-      execute replace(replace(d, r.applied,
-        $u4$_payment_date date DEFAULT NULL,
-                                                       _replace_draft_id uuid DEFAULT NULL)$u4$), E'\n', E'\r\n');
     end if;
-    -- the patch must apply to the CRLF-stored copy
-    d := replace(pg_get_functiondef(r.fn), E'\r\n', E'\n');
-    n := (length(d) - length(replace(d, r.applied, ''))) / length(r.applied);
-    if n <> 0 then
-      raise exception 'Q67 CRLF probe: patch % still applied to the reverted copy (found %)', r.ord, n;
+    -- the patch must apply to the CRLF-stored copy (its old text must be there, LF-normalised, exactly once)
+    d := replace(pg_get_functiondef(to_regprocedure(r.sig)), E'\r\n', E'\n');
+    n := case r.ord
+           when 1 then (length(d) - length(replace(d,
+        $a1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
+                || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
+           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$a1$, ''))) / length(
+        $b1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
+                || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
+           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$b1$)
+           when 2 then (length(d) - length(replace(d, $a2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$a2$, ''))) / length($b2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$b2$)
+           else (length(d) - length(replace(d, $a3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$a3$, ''))) / length($b3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$b3$)
+         end;
+    if n <> 1 then
+      raise exception 'Q67 CRLF probe: patch % did not revert cleanly (found %)', r.ord, n;
     end if;
   end loop;
-  -- restore LF endings, then let the migration's own patch loop re-apply (it runs once more below)
 end $$;
 
--- The probe reverted the patches (storing CRLF copies on the way): apply them again, LF first, and read each back.
+-- The probe reverted the text patches (storing CRLF copies on the way): apply them again, LF first, and read each back.
 do $$
-declare r record; d text; n int; m int;
+declare r record; d text; n int; m int; f regprocedure;
 begin
   for r in
     select * from (values
-      (1, 'public.preview_payroll_run'::regproc,
+      (1, 'public.preview_payroll_run(date,date,date)', 'public.preview_payroll_run(date,date,date)',
 $o1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
                 || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
            public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$o1$,
@@ -175,11 +201,11 @@ $n1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end +
            public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb))
            -- Q67: the digest of what the manager is shown, so generate can refuse a run that differs from the preview reviewed
            || jsonb_build_object('preview_digest', public._payroll_compute_digest(v_out));$n1$),
-      (2, 'public.generate_payroll_run'::regproc,
+      (2, 'public.generate_payroll_run(date,date,date,uuid)', 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
 $o2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$o2$,
 $n2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;
   v_digest jsonb; v_changed text; -- Q67: comparing the run against the preview the manager reviewed$n2$),
-      (3, 'public.generate_payroll_run'::regproc,
+      (3, 'public.generate_payroll_run(date,date,date,uuid)', 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
 $o3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
            jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$o3$,
 $n3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
@@ -197,23 +223,21 @@ $n3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _
       RAISE EXCEPTION 'payroll_run_changed: pay changed since it was previewed (%): preview it again, then create the run',
         coalesce(v_changed, 'a worker') USING errcode = 'check_violation';
     END IF;
-  END IF;$n3$),
-      (4, 'public.generate_payroll_run'::regproc,
-$o4$_payment_date date DEFAULT NULL,
-                                                       _replace_draft_id uuid DEFAULT NULL)$o4$,
-$n4$_payment_date date DEFAULT NULL,
-                                                       _replace_draft_id uuid DEFAULT NULL,
-                                                       _expected_preview jsonb DEFAULT NULL)$n4$)
-    ) as t(ord, fn, old, new)
+  END IF;$n3$)
+    ) as t(ord, sig, sig2, old, new)
     order by ord
   loop
-    d := replace(replace(pg_get_functiondef(r.fn), E'\r\n', E'\n'), E'\r\n', E'\n');
+    f := coalesce(to_regprocedure(r.sig), to_regprocedure(r.sig2));
+    if f is null then
+      raise exception 'Q67: re-apply % found no function %', r.ord, r.sig;
+    end if;
+    d := replace(pg_get_functiondef(f), E'\r\n', E'\n');
     n := (length(d) - length(replace(d, r.old, ''))) / length(r.old);
     if n <> 1 then
       raise exception 'Q67: re-apply % expected 1 match after the CRLF probe, found %', r.ord, n;
     end if;
     execute replace(d, r.old, r.new);
-    d := replace(pg_get_functiondef(r.fn), E'\r\n', E'\n');
+    d := replace(pg_get_functiondef(f), E'\r\n', E'\n');
     m := (length(d) - length(replace(d, r.new, ''))) / length(r.new);
     if m <> 1 then
       raise exception 'Q67: re-apply % did not read back after the CRLF probe', r.ord;
@@ -226,11 +250,11 @@ end $$;
 do $$
 declare d text;
 begin
-  d := replace(pg_get_functiondef('public.preview_payroll_run'::regproc), E'\r\n', E'\n');
+  d := replace(pg_get_functiondef('public.preview_payroll_run(date,date,date)'::regprocedure), E'\r\n', E'\n');
   if position('preview_digest' in d) = 0 then
     raise exception 'Q67: preview_payroll_run does not return the digest';
   end if;
-  d := replace(pg_get_functiondef('public.generate_payroll_run'::regproc), E'\r\n', E'\n');
+  d := replace(pg_get_functiondef('public.generate_payroll_run(date,date,date,uuid,jsonb)'::regprocedure), E'\r\n', E'\n');
   if position('_expected_preview jsonb DEFAULT NULL' in d) = 0
      or position('pay changed since it was previewed' in d) = 0 then
     raise exception 'Q67: generate_payroll_run does not carry the preview comparison';
