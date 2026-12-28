@@ -613,10 +613,12 @@ begin
   -- Q: Q53. Only once the period has ended; a shift with no check-out is listed for review, never dropped
   -- ==============================================================================================================
   -- Q1 a period ending in five days: the preview works it out and says it has not ended; generate refuses it
+  -- (13:00-14:00, not 09:00:10:00: on a Tuesday v_today - 1 is the same day as the I-block's v_p1 + 15
+  --  shift, 09:00-12:00, and the client's one-shift-at-a-time guard would refuse this fixture)
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_c, v_e1, v_today - 1, '09:00', '10:00', 'scheduled') returning id into v_s;
+  values (v_t, v_c, v_e1, v_today - 1, '13:00', '14:00', 'scheduled') returning id into v_s;
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
-  values (v_t, v_c, v_e1, v_s, ((v_today - 1) + time '09:00') at time zone v_tz, ((v_today - 1) + time '10:00') at time zone v_tz, 1);
+  values (v_t, v_c, v_e1, v_s, ((v_today - 1) + time '13:00') at time zone v_tz, ((v_today - 1) + time '14:00') at time zone v_tz, 1);
   perform pg_temp.as_login(v_mgr1);
   r := public.preview_payroll_run(v_today - 1, v_today + 5);
   perform pg_temp.as_owner();
