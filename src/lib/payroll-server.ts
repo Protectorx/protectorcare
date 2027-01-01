@@ -113,6 +113,7 @@ export function reviewReasonLabel(reason: string): string {
     case "manual_entry_pending": return "a manual time entry waiting for a manager's decision: approve or decline it, then generate the run again";
     case "no_worked_hours": return "a closed shift with no hours recorded: record its real check-out time, then generate the run again";
     case "sleepover_period_open": return "a sleepover active period with no end: record its end, then generate the run again";
+    case "sleepover_period_covered": return "a sleepover period starting inside a closed one: have a manager void it (void_sleepover_period) and log a correction period for any time past the closed period's end";
     default: return reason;
   }
 }

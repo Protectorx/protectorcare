@@ -105,7 +105,7 @@ describe("the pay run through the server", () => {
     const { reviewReasonLabel } = await import("@/lib/payroll-server");
     for (const r of ["no_award_rate", "no_schads_level", "clock_times_undecided", "leave_no_schads_level", "leave_no_award_rate",
                      "leave_no_ordinary_hours", "leave_held_by_other_draft", "leave_overlapping", "leave_dates_invalid", "no_check_out", "manual_entry_pending",
-                     "no_worked_hours", "sleepover_period_open"]) {
+                     "no_worked_hours", "sleepover_period_open", "sleepover_period_covered"]) {
       expect(reviewReasonLabel(r)).not.toBe(r);
     }
   });

@@ -18,8 +18,9 @@
 --      Decided change: total_hours and the normal hours count the weekly top-up's hours once, so they are compared less
 --      them (the browser counts them twice). Decided change (Q53): a record with no check-out is listed for review on
 --      its worker's entry (reason no_check_out), where the browser drops it; so, since Q65, is a closed record with no
---      hours (no_worked_hours) and a sleepover with an open active period (sleepover_period_open). Those items are
---      compared less, and at least one must be listed.
+--      hours (no_worked_hours) and a sleepover with an open active period (sleepover_period_open); those items are
+--      compared less, and at least one must be listed. Q76 adds a covered open period (sleepover_period_covered) to
+--      what the server lists and the browser does not.
 --   D  the server's decided changes and the owner's settings, on scenarios of their own (the browser does these
 --      differently): cancellation pay another period's draft holds stays with it; leave is paid once, and what cannot
 --      be paid is flagged or listed; rates in force on the shift's date; the organisation's own holidays; the weekly
@@ -332,7 +333,7 @@ begin
         continue;
       end if;
       -- Q53: the server lists a record with no check-out for review; the browser drops it
-      v_rev := coalesce((select jsonb_agg(y) from jsonb_array_elements(g->'pay_needs_review') y where coalesce(y->>'reason', '') not in ('no_check_out', 'no_worked_hours', 'sleepover_period_open')), '[]'::jsonb);
+      v_rev := coalesce((select jsonb_agg(y) from jsonb_array_elements(g->'pay_needs_review') y where coalesce(y->>'reason', '') not in ('no_check_out', 'no_worked_hours', 'sleepover_period_open', 'sleepover_period_covered')), '[]'::jsonb);
       if jsonb_array_length(v_rev) < jsonb_array_length(g->'pay_needs_review') then v_open := v_open + 1; end if;
       g := g || jsonb_build_object('pay_needs_review', v_rev, 'breakdown_json', ((g->'breakdown_json') - 'pay_needs_review'::text)
              || CASE WHEN jsonb_array_length(v_rev) > 0 THEN jsonb_build_object('pay_needs_review', v_rev) ELSE '{}'::jsonb END);
