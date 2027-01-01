@@ -1015,7 +1015,7 @@ begin
                        '_payroll_closed_runs_at')
      and has_function_privilege(r2, p.oid, 'execute');
   if v_txt is not null then fails := fails || coalesce('[G4 executable through the API: ' || v_txt || '] ', '[G4 failure (message had a NULL part)]'); end if;
-  select string_agg(f, ', ') into v_txt from unnest(array['public.preview_payroll_run(date,date,date)', 'public.generate_payroll_run(date,date,date,uuid)',
+  select string_agg(f, ', ') into v_txt from unnest(array['public.preview_payroll_run(date,date,date)', 'public.generate_payroll_run(date,date,date,uuid,jsonb)',
       'public.approve_payroll_run(uuid,numeric)', 'public.mark_payroll_run_paid(uuid,date)', 'public.set_payroll_run_notes(uuid,text)',
       'public.payroll_run_status_for_super_batch(uuid)', 'public.set_payroll_second_approver(boolean)', 'public.payroll_approval_policy()']) f
    where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');

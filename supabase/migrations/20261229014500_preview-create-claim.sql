@@ -21,10 +21,10 @@
 -- CREATE OR REPLACE cannot add a parameter, so the new argument is added by dropping generate_payroll_run and
 -- recreating it from its own patched text with only the signature changed (as 20261225003300 did for the credential
 -- checks). The single 5-argument form (the argument DEFAULTs to NULL) serves the old four-argument calls too. The
--- recreate leaves the function's grants at the schema default (PUBLIC EXECUTE), exactly as they were before and as
--- preview_payroll_run and approve_payroll_run carry them: the only callers are the browser (as authenticated) and
--- the functions authenticate their caller themselves (_payroll_caller_tenant refuses anyone without a login), so no
--- grant is narrowed or widened here.
+-- recreate: grants do not survive a DROP, and 20261225195500 deliberately narrowed this function to authenticated
+-- only (revoked from public and anon, like preview_payroll_run and approve_payroll_run), so the narrowing is
+-- re-applied on the 5-argument form below. The only callers are browsers (as authenticated); the Rust API and the
+-- attendance automation call it with a user's JWT, not as the service role.
 
 -- 1-3. the preview names what it showed; generate compares the run it works out against it
 do $$
@@ -106,8 +106,12 @@ begin
     'public.generate_payroll_run(_period_start date, _period_end date, _payment_date date DEFAULT NULL::date, _replace_draft_id uuid DEFAULT NULL::uuid, _expected_preview jsonb DEFAULT NULL)');
   execute 'drop function if exists public.generate_payroll_run(date,date,date,uuid)';
   execute 'drop function if exists public.generate_payroll_run(date,date,date,uuid,jsonb)';
-  execute d;  -- grants: left at the schema default, as before and as the other pay-run RPCs carry them (see header)
+  execute d;
 end $$;
+-- DROP removed 20261225195500's narrowing (revoke from public/anon; execute for authenticated only, as on
+-- preview_payroll_run and approve_payroll_run): re-apply it on the new signature, and add service_role as before.
+revoke all on function public.generate_payroll_run(date,date,date,uuid,jsonb) from public, anon;
+grant execute on function public.generate_payroll_run(date,date,date,uuid,jsonb) to authenticated, service_role;
 
 -- CRLF probe: production stores many function bodies with CRLF line endings, and a patch that only matched LF text
 -- would fail there (C17). Revert the text patches, store the reverted functions with CRLF endings, and check the
