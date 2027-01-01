@@ -7,6 +7,7 @@ begin;
 do $$
 declare
   v_t uuid; v_u uuid; v_emp uuid; v_run uuid; v_entry uuid; v_tok text; v_j jsonb; v_n int; v_s text;
+  v_fy int := case when extract(month from current_date) >= 7 then extract(year from current_date)::int else extract(year from current_date)::int - 1 end;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('PSC Co', 'psc-' || substr(md5(random()::text),1,8), 'starter') returning id into v_t;
@@ -26,7 +27,7 @@ begin
 
   -- an approved pay run with salary sacrifice and a km reimbursement
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, approved_at)
-  values (v_t, 'PAY-T1', make_date(extract(year from current_date)::int, 7, 1), make_date(extract(year from current_date)::int, 7, 14), 'draft', now())
+  values (v_t, 'PAY-T1', make_date(v_fy, 7, 1), make_date(v_fy, 7, 14), 'draft', now())
   returning id into v_run;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, total_hours, shifts, hourly_rate, gross_pay, tax_amount, super_amount, net_pay, breakdown_json)
   values (v_t, v_run, v_emp, 60, 10, 0, 2000, 300, 440, 1525.34,
@@ -40,7 +41,9 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
 
   -- I1: income statement separates the sacrifice and the reimbursement
-  v_j := public.get_income_statement(case when extract(month from current_date) >= 7 then extract(year from current_date)::int else extract(year from current_date)::int - 1 end);
+  -- the run is dated inside the fiscal year this probe queries: the I-block used the current calendar year, which
+  -- sits in the NEXT July-June fiscal year from 1 Jan to 30 Jun, so the statement found nothing for half of every year
+  v_j := public.get_income_statement(v_fy);
   if (v_j->>'salary_sacrifice')::numeric is distinct from 200 or (v_j->>'taxable_gross')::numeric is distinct from 1800 or (v_j->>'reimbursements')::numeric is distinct from 25.34 then
     fails := fails || coalesce('[I1 income ' || v_j::text || '] ', '[payslip_complete_regression.sql:45 failure (message had a NULL part)]');
   end if;
