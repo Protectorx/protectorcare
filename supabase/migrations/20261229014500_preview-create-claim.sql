@@ -151,6 +151,7 @@ $p3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _
     ) as t(ord, sig, applied)
     order by ord desc  -- revert the body changes before the declare they use, so each reverted function still compiles
   loop
+    r.applied := replace(r.applied, E'\r\n', E'\n');  -- the paste can carry CRLF; the DB text is LF-normalised below
     d := replace(pg_get_functiondef(to_regprocedure(r.sig)), E'\r\n', E'\n');
     n := (length(d) - length(replace(d, r.applied, ''))) / length(r.applied);
     if n <> 1 then
@@ -159,31 +160,34 @@ $p3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _
     -- revert the patch, stored with CRLF line endings
     if r.ord = 1 then
       execute replace(replace(d, r.applied,
-        $u1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
+        replace($u1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
                 || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
-           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$u1$), E'\n', E'\r\n');
+           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$u1$, E'\r\n', E'\n')),
+        E'\n', E'\r\n');
     elsif r.ord = 2 then
       execute replace(replace(d, r.applied,
-        $u2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$u2$), E'\n', E'\r\n');
+        replace($u2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$u2$, E'\r\n', E'\n')),
+        E'\n', E'\r\n');
     else
       execute replace(replace(d, r.applied,
-        $u3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
-           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$u3$), E'\n', E'\r\n');
+        replace($u3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$u3$, E'\r\n', E'\n')),
+        E'\n', E'\r\n');
     end if;
     -- the patch must apply to the CRLF-stored copy (its old text must be there, LF-normalised, exactly once)
     d := replace(pg_get_functiondef(to_regprocedure(r.sig)), E'\r\n', E'\n');
     n := case r.ord
            when 1 then (length(d) - length(replace(d,
-        $a1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
+        replace($a1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
                 || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
-           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$a1$, ''))) / length(
-        $b1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
+           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$a1$, E'\r\n', E'\n'), ''))) / length(
+        replace($b1$  RETURN v_out || jsonb_build_object('period_ended', now() >= (_period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant))
                 || jsonb_build_object('overlapping_runs', coalesce((SELECT jsonb_agg(to_jsonb(o)) FROM
-           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$b1$)
-           when 2 then (length(d) - length(replace(d, $a2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$a2$, ''))) / length($b2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$b2$)
-           else (length(d) - length(replace(d, $a3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
-           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$a3$, ''))) / length($b3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
-           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$b3$)
+           public._payroll_overlapping_runs(v_tenant, _period_start, _period_end, NULL) o), '[]'::jsonb));$b1$, E'\r\n', E'\n'))
+           when 2 then (length(d) - length(replace(d, replace($a2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$a2$, E'\r\n', E'\n'), ''))) / length(replace($b2$  v_adj jsonb; v_due date; v_ld jsonb; v_entries int := 0; v_msg text;$b2$, E'\r\n', E'\n'))
+           else (length(d) - length(replace(d, replace($a3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$a3$, E'\r\n', E'\n'), ''))) / length(replace($b3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _period_start, _period_end,
+           jsonb_strip_nulls(jsonb_build_object('payment_date', _payment_date))), v_tenant, _period_start, _period_end, NULL);$b3$, E'\r\n', E'\n'))
          end;
     if n <> 1 then
       raise exception 'Q67 CRLF probe: patch % did not revert cleanly (found %)', r.ord, n;
@@ -232,6 +236,8 @@ $n3$  v_c := public._payroll_with_travel(public._payroll_run_compute(v_tenant, _
     ) as t(ord, sig, sig2, old, new)
     order by ord
   loop
+    r.old := replace(r.old, E'\r\n', E'\n');  -- the paste can carry CRLF; count against LF text
+    r.new := replace(r.new, E'\r\n', E'\n');
     f := coalesce(to_regprocedure(r.sig), to_regprocedure(r.sig2));
     if f is null then
       raise exception 'Q67: re-apply % found no function %', r.ord, r.sig;
