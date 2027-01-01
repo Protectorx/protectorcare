@@ -28,6 +28,7 @@ describe("the pay run through the server", () => {
       leave_not_paid: [{ employee_id: "e2", employee_name: "Bo", date: "2026-07-09", type: "annual", leave_request_id: "l1", reason: "casual" }],
       overlapping_runs: [{ id: "r1", run_number: "PAY-0003", status: "draft", period_start: "2026-07-06", period_end: "2026-07-12" }],
       period_ended: false,
+      preview_digest: { e1: "4e47b77a1a3e6e55d" },
     }, error: null });
     const p = await previewPayrollRun("2026-07-06", "2026-07-12", "2026-07-15");
     expect(st.rpc).toHaveBeenCalledWith("preview_payroll_run", { _period_start: "2026-07-06", _period_end: "2026-07-12", _payment_date: "2026-07-15" });
@@ -37,6 +38,8 @@ describe("the pay run through the server", () => {
     expect(p.overlappingRuns[0].run_number).toBe("PAY-0003");
     expect(p.leaveNotPaid[0].reason).toBe("casual");
     expect(p.periodEnded).toBe(false);
+    // the server sends the digest as jsonb: the object is kept as-is, not stringified (Q67 review fix)
+    expect(p.previewDigest).toEqual({ e1: "4e47b77a1a3e6e55d" });
   });
 
   it("previews: reads each worker's travel, which the server has already put in the net (Q52)", async () => {
@@ -58,11 +61,21 @@ describe("the pay run through the server", () => {
     st.rpc.mockResolvedValueOnce({ data: { run_id: "r2", run_number: "PAY-0004", entries: 3, needs_review: 1, pay_date_is_period_end: false,
       adjustments: { applied: 2, reclaimed: 0, negative_entries: [{}] }, leave_not_paid: [] }, error: null });
     const r = await generatePayrollRunOnServer("2026-07-06", "2026-07-12", { paymentDate: "2026-07-15", replaceDraftId: "r1" });
-    expect(st.rpc).toHaveBeenCalledWith("generate_payroll_run", { _period_start: "2026-07-06", _period_end: "2026-07-12", _payment_date: "2026-07-15", _replace_draft_id: "r1" });
+    expect(st.rpc).toHaveBeenCalledWith("generate_payroll_run", { _period_start: "2026-07-06", _period_end: "2026-07-12", _payment_date: "2026-07-15", _replace_draft_id: "r1", _expected_preview: null });
     expect(r).toMatchObject({ runId: "r2", runNumber: "PAY-0004", entries: 3, needsReview: 1, adjustments: { applied: 2, negativeEntries: 1 } });
     st.rpc.mockResolvedValueOnce({ data: { run_id: "r3", run_number: "PAY-0005", entries: 1, adjustments: {} }, error: null });
     await generatePayrollRunOnServer("2026-07-13", "2026-07-19");
-    expect(st.rpc).toHaveBeenLastCalledWith("generate_payroll_run", { _period_start: "2026-07-13", _period_end: "2026-07-19", _payment_date: null, _replace_draft_id: null });
+    expect(st.rpc).toHaveBeenLastCalledWith("generate_payroll_run", { _period_start: "2026-07-13", _period_end: "2026-07-19", _payment_date: null, _replace_draft_id: null, _expected_preview: null });
+  });
+
+  it("generates: sends the preview's digest as the jsonb object it is, so the server refuses a run that differs (Q67)", async () => {
+    const { generatePayrollRunOnServer } = await import("@/lib/payroll-server");
+    st.rpc.mockResolvedValueOnce({ data: { run_id: "r4", run_number: "PAY-0006", entries: 2, adjustments: {} }, error: null });
+    await generatePayrollRunOnServer("2026-07-06", "2026-07-12", { expectedPreview: { e1: "4e47b77a1a3e6e55d" } });
+    expect(st.rpc).toHaveBeenCalledWith("generate_payroll_run", { _period_start: "2026-07-06", _period_end: "2026-07-12", _payment_date: null, _replace_draft_id: null, _expected_preview: { e1: "4e47b77a1a3e6e55d" } });
+    st.rpc.mockResolvedValueOnce({ data: null, error: { message: "payroll_run_changed: pay changed since it was previewed (Ann): preview it again, then create the run" } });
+    await expect(generatePayrollRunOnServer("2026-07-06", "2026-07-12", { expectedPreview: { e1: "old" } }))
+      .rejects.toThrow(/^Pay changed since it was previewed \(Ann\)/);
   });
 
   it("approves with the net total the approver reviewed, and says whether it was a self-approval", async () => {

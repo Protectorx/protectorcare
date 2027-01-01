@@ -62,6 +62,8 @@ export interface PayrollPreview {
   periodsPerYear: number;
   /** The period has ended where the organisation is (Q53): the run is generated and approved only then. */
   periodEnded: boolean;
+  /** The digest of the run shown (worker id to entry hash), so Create can refuse a run that differs from this preview (Q67). */
+  previewDigest: Record<string, string>;
 }
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -130,21 +132,25 @@ export async function previewPayrollRun(periodStart: string, periodEnd: string, 
     overlappingRuns: (r.overlapping_runs ?? []) as OverlappingRun[],
     periodsPerYear: num(r.periods_per_year),
     periodEnded: r.period_ended !== false,
+    // the server sends this as jsonb: keep it an object so it round-trips to generate as the same jsonb (Q67)
+    previewDigest: (r.preview_digest ?? {}) as Record<string, string>,
   };
 }
 
 /** Save the run as a draft (it still needs approval by someone else). A draft of exactly this period is replaced
- *  only when its id is given. */
+ *  only when its id is given. expectedPreview is the preview_digest of the preview shown: the server refuses if the
+ *  run it works out differs from that preview (Q67); left out, Create works as it always did. */
 export async function generatePayrollRunOnServer(
   periodStart: string,
   periodEnd: string,
-  opts: { paymentDate?: string | null; replaceDraftId?: string | null } = {},
+  opts: { paymentDate?: string | null; replaceDraftId?: string | null; expectedPreview?: Record<string, string> | null } = {},
 ): Promise<{
   runId: string; runNumber: string; entries: number; needsReview: number; payDateIsPeriodEnd: boolean;
   adjustments: { applied: number; reclaimed: number; negativeEntries: number }; leaveNotPaid: LeaveNotPaid[];
 }> {
   const r = await call<Record<string, unknown>>("generate_payroll_run", {
     _period_start: periodStart, _period_end: periodEnd, _payment_date: opts.paymentDate || null, _replace_draft_id: opts.replaceDraftId || null,
+    _expected_preview: opts.expectedPreview || null,
   });
   const adj = (r.adjustments ?? {}) as { applied?: number; reclaimed?: number; negative_entries?: unknown[] };
   return {
