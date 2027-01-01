@@ -207,7 +207,12 @@ export default function Payroll() {
         toast.warning(`${result.adjustments.negativeEntries} worker(s) have a negative net after corrections — review before approving`, { duration: 12000 });
       }
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      // Q67: pay changed since the preview this Create was checked against (the digest no longer matches): drop the
+      // stale preview so the manager works from a fresh one; editing the dates already clears it (below)
+      if (/changed since it was previewed/i.test(e.message)) setDryRunResult(null);
+      toast.error(e.message);
+    },
   });
 
   // Q65: the record a manager is fixing from the preview's review list

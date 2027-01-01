@@ -62,8 +62,8 @@ export interface PayrollPreview {
   periodsPerYear: number;
   /** The period has ended where the organisation is (Q53): the run is generated and approved only then. */
   periodEnded: boolean;
-  /** The digest of the run shown, so Create can refuse a run that differs from this preview (Q67). */
-  previewDigest: string;
+  /** The digest of the run shown (worker id to entry hash), so Create can refuse a run that differs from this preview (Q67). */
+  previewDigest: Record<string, string>;
 }
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -132,7 +132,8 @@ export async function previewPayrollRun(periodStart: string, periodEnd: string, 
     overlappingRuns: (r.overlapping_runs ?? []) as OverlappingRun[],
     periodsPerYear: num(r.periods_per_year),
     periodEnded: r.period_ended !== false,
-    previewDigest: String(r.preview_digest ?? ""),
+    // the server sends this as jsonb: keep it an object so it round-trips to generate as the same jsonb (Q67)
+    previewDigest: (r.preview_digest ?? {}) as Record<string, string>,
   };
 }
 
@@ -142,7 +143,7 @@ export async function previewPayrollRun(periodStart: string, periodEnd: string, 
 export async function generatePayrollRunOnServer(
   periodStart: string,
   periodEnd: string,
-  opts: { paymentDate?: string | null; replaceDraftId?: string | null; expectedPreview?: string | null } = {},
+  opts: { paymentDate?: string | null; replaceDraftId?: string | null; expectedPreview?: Record<string, string> | null } = {},
 ): Promise<{
   runId: string; runNumber: string; entries: number; needsReview: number; payDateIsPeriodEnd: boolean;
   adjustments: { applied: number; reclaimed: number; negativeEntries: number }; leaveNotPaid: LeaveNotPaid[];
