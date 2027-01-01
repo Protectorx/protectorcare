@@ -1,8 +1,11 @@
--- Shift service location (20261223232400_shift_service_location.sql).
+-- Shift service location (20261223232400_shift_service_location.sql, keep condition Q36).
 --
 -- A claim made from a shift must be priced (national / remote / very remote) where the shift says
 -- the support happened, not always at the participant's home. A service location that prices a
 -- shift above the participant's address needs a reason. Telehealth keeps the provider's location.
+-- A claim keeps the place it was priced with — including "no postcode", when the participant has
+-- no address — across later same-value date writes and export; only a real date change (a claim
+-- priced at the shift's own location) or a recorded override moves it.
 -- Each check below fails if the shift's location stops being used, is used where it must not be
 -- (another participant's or organisation's shift, telehealth), or a higher cap can be had without a
 -- reason.
@@ -19,6 +22,7 @@ declare
   v_worker uuid; v_emp uuid; v_sh_worker uuid; v_sh_signed uuid; v_sh_alice uuid; v_sh_park uuid; v_status text;
   v_padmin uuid; v_sh_billed uuid; v_inv uuid; v_lock uuid;
   v_id uuid; v_region text; v_detail jsonb; v_cap numeric; v_verified boolean; v_txt text;
+  v_sh_none uuid; v_claim_none uuid; v_sh_k7 uuid; v_claim_k7 uuid; v_claim_k6 uuid; v_result jsonb;
   v_on date := current_date - 3;
   v_hour int := 0;
   r record; n int; fails text := '';
@@ -476,6 +480,190 @@ begin
     end if;
   end loop;
 
+  -- ---- K: a claim keeps the place it was priced with, even "no postcode" (Q36) -----------------
+  -- A participant with no address is priced with "no postcode" (national) when the claim is made.
+  -- A place added to the shift afterwards must not move the claim: not on a same-value date write,
+  -- not on export (mark_ndis_claims_exported rewrites supports_delivered_from/to), and no
+  -- 'claim_pricing_region_set' audit row may appear. A recorded override still works, and a claim
+  -- priced at the shift's own location is still re-priced (and audited) when its dates really change.
+  begin
+    insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment)
+    values (v_tenant, v_none, v_on, '22:00', '22:30', 'scheduled', 'ndis') returning id into v_sh_none;
+  exception when others then
+    fails := fails || coalesce(format('[K0 the no-place shift could not be made: %s] ', sqlerrm), '[shift_service_location_regression.sql:K0 failure (message had a NULL part)]');
+  end;
+
+  -- K1: the claim made from the shift before it had a place: national, no postcode, national cap.
+  begin
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from, shift_id)
+    values (v_tenant, v_none, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on, v_sh_none)
+    returning id, pricing_region, pricing_region_detail, price_cap_at_claim, price_cap_verified
+      into v_claim_none, v_region, v_detail, v_cap, v_verified;
+    if v_region is distinct from 'national'
+       or v_detail ->> 'location_source' is distinct from 'participant'
+       or v_detail ->> 'postcode' is not null
+       or v_detail ->> 'lookup_basis' is distinct from 'no_postcode'
+       or v_cap is distinct from v_nat or not coalesce(v_verified, false) then
+      fails := fails || coalesce(format('[K1 a claim for a participant with no address: region %s cap %s verified %s detail %s] ',
+        v_region, v_cap, v_verified, v_detail), '[shift_service_location_regression.sql:K1 failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K1 the claim for a participant with no address was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:K1x failure (message had a NULL part)]');
+  end;
+
+  -- K2: a place is added to the shift afterwards; a notes write does not move the claim.
+  begin
+    update public.client_shifts
+       set service_postcode = '0870', service_locality = 'Alice Springs',
+           service_location_reason = 'Respite stay at the Alice camp'
+     where id = v_sh_none;
+    update public.ndis_claims set notes = 'QA probe' where id = v_claim_none;
+    select pricing_region, pricing_region_detail into v_region, v_detail
+      from public.ndis_claims where id = v_claim_none;
+    if v_region is distinct from 'national' or v_detail ->> 'postcode' is not null then
+      fails := fails || coalesce(format('[K2 a notes write after the shift gained a place moved the claim: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:K2 failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K2 adding a place to the shift or writing the notes was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:K2x failure (message had a NULL part)]');
+  end;
+
+  -- K3: writing the same dates again keeps the claim national: the place added to the shift is not
+  -- picked up, and no region audit row appears.
+  begin
+    update public.ndis_claims
+       set supports_delivered_from = v_on, supports_delivered_to = v_on
+     where id = v_claim_none
+    returning pricing_region, pricing_region_detail, price_cap_at_claim, price_cap_verified
+      into v_region, v_detail, v_cap, v_verified;
+    if v_region is distinct from 'national'
+       or v_detail ->> 'location_source' is distinct from 'participant'
+       or v_detail ->> 'postcode' is not null
+       or v_cap is distinct from v_nat or not coalesce(v_verified, false) then
+      fails := fails || coalesce(format('[K3 a same-value date write picked up the shift''s new place: %s %s cap %s verified %s] ',
+        v_region, v_detail, v_cap, v_verified), '[shift_service_location_regression.sql:K3 failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K3 the same-value date write was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:K3x failure (message had a NULL part)]');
+  end;
+  select count(*) into n from public.audit_logs
+   where entity_id = v_claim_none and action = 'claim_pricing_region_set';
+  if n <> 0 then
+    fails := fails || coalesce(format('[K3 a same-value date write wrote %s region audit rows] ', n), '[shift_service_location_regression.sql:K3a failure (message had a NULL part)]');
+  end if;
+
+  -- K4: a recorded override still works on a claim priced with "no postcode", and is audited.
+  begin
+    update public.ndis_claims
+       set pricing_region_override = 'remote', pricing_region_reason = 'Funded at the remote rate by the plan'
+     where id = v_claim_none
+    returning pricing_region, pricing_region_detail into v_region, v_detail;
+    if v_region is distinct from 'remote'
+       or coalesce((v_detail ->> 'override')::boolean, false) is distinct from true
+       or v_detail ->> 'derived_region' is distinct from 'national' then
+      fails := fails || coalesce(format('[K4 an override on a no-postcode claim did not apply: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:K4 failure (message had a NULL part)]');
+    end if;
+    update public.ndis_claims
+       set pricing_region_override = null, pricing_region_reason = null
+     where id = v_claim_none
+    returning pricing_region into v_region;
+    if v_region is distinct from 'national' then
+      fails := fails || coalesce(format('[K4 clearing the override did not restore national: %s] ', v_region), '[shift_service_location_regression.sql:K4b failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K4 the override write on a no-postcode claim was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:K4x failure (message had a NULL part)]');
+  end;
+  select count(*) into n from public.audit_logs
+   where entity_id = v_claim_none and action = 'claim_pricing_region_set';
+  if n <> 2 then
+    fails := fails || coalesce(format('[K4 the override writes wrote %s region audit rows, wanted 2] ', n), '[shift_service_location_regression.sql:K4c failure (message had a NULL part)]');
+  end if;
+
+  -- K5: exporting rewrites the claim's dates (same values here); the claim must stay national.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin
+    select public.mark_ndis_claims_exported(jsonb_build_array(jsonb_build_object(
+             'id', v_claim_none, 'claim_reference', 'SL-K5',
+             'supports_delivered_from', v_on, 'supports_delivered_to', v_on)))
+      into v_result;
+    select pricing_region, pricing_region_detail, price_cap_at_claim, payment_status
+      into v_region, v_detail, v_cap, v_status
+      from public.ndis_claims where id = v_claim_none;
+    if jsonb_array_length(coalesce(v_result -> 'refused', '[]'::jsonb)) <> 0
+       or v_region is distinct from 'national'
+       or v_detail ->> 'postcode' is not null
+       or v_cap is distinct from v_nat
+       or v_status is distinct from 'pending' then
+      fails := fails || coalesce(format('[K5 export moved the claim (refused %s, region %s, cap %s, status %s)] ',
+        v_result -> 'refused', v_region, v_cap, v_status), '[shift_service_location_regression.sql:K5 failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K5 marking the claim exported failed: %s] ', sqlerrm), '[shift_service_location_regression.sql:K5x failure (message had a NULL part)]');
+  end;
+  perform set_config('role', 'postgres', true);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  select count(*) into n from public.audit_logs
+   where entity_id = v_claim_none and action = 'claim_pricing_region_set';
+  if n <> 2 then
+    fails := fails || coalesce(format('[K5 export wrote region audit rows (now %s, wanted 2)] ', n), '[shift_service_location_regression.sql:K5a failure (message had a NULL part)]');
+  end if;
+
+  -- K6: even a real date change keeps a participant-sourced claim at the place it was priced with
+  -- ("no postcode" here): it is not re-priced at an address the participant gains later. (A fresh
+  -- draft claim: an exported claim's dates cannot change at all — that is the export lock, not the
+  -- pricing keep-path.)
+  begin
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from)
+    values (v_tenant, v_none, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on)
+    returning id into v_claim_k6;
+    update public.clients set zip_code = '0870', city = 'Alice Springs' where id = v_none;
+    update public.ndis_claims
+       set supports_delivered_from = v_on - 1, supports_delivered_to = v_on - 1
+     where id = v_claim_k6
+    returning pricing_region, pricing_region_detail into v_region, v_detail;
+    if v_region is distinct from 'national' or v_detail ->> 'postcode' is not null then
+      fails := fails || coalesce(format('[K6 a real date change re-priced the kept claim: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:K6 failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K6 the date correction on the kept claim was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:K6x failure (message had a NULL part)]');
+  end;
+
+  -- K7: a claim priced at the shift's own location is still re-priced when its dates really change,
+  -- and the region change is audited. Priced at v_nat so the re-price to national is not refused
+  -- by the cap check.
+  begin
+    insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
+                                      service_postcode, service_locality, service_location_reason)
+    values (v_tenant, v_sydney, v_on, '23:00', '23:30', 'scheduled', 'ndis', '0870', 'Alice Springs',
+            'Respite week at the Alice Springs camp')
+    returning id into v_sh_k7;
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from, shift_id)
+    values (v_tenant, v_sydney, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on, v_sh_k7)
+    returning id, pricing_region, pricing_region_detail into v_claim_k7, v_region, v_detail;
+    if v_region is distinct from 'remote' or v_detail ->> 'location_source' is distinct from 'shift' then
+      fails := fails || coalesce(format('[K7 the fixture claim was not priced at the shift: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:K7 failure (message had a NULL part)]');
+    end if;
+    update public.ndis_claims
+       set supports_delivered_from = v_on - 1, supports_delivered_to = v_on - 1, claim_date = v_on - 1
+     where id = v_claim_k7
+    returning pricing_region, pricing_region_detail into v_region, v_detail;
+    if v_region is distinct from 'national' or v_detail ->> 'location_source' is distinct from 'participant' then
+      fails := fails || coalesce(format('[K7 a real date change did not re-price the shift-sourced claim: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:K7b failure (message had a NULL part)]');
+    end if;
+    select count(*) into n from public.audit_logs
+     where entity_id = v_claim_k7 and action = 'claim_pricing_region_set'
+       and old_data ->> 'region' = 'remote' and new_data ->> 'region' = 'national';
+    if n <> 1 then
+      fails := fails || coalesce(format('[K7 the re-price wrote %s remote -> national audit rows, wanted 1] ', n), '[shift_service_location_regression.sql:K7c failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[K7 the shift-sourced re-price check failed: %s] ', sqlerrm), '[shift_service_location_regression.sql:K7x failure (message had a NULL part)]');
+  end;
+
   -- ---- A: a new service location resets the coordinator and PRTCAS sign-offs -----------------
   begin
     insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment)
@@ -788,7 +976,17 @@ $a$,
          or nullif(btrim(coalesce(new.service_locality, '')), '') is distinct from old.service_locality then
         v_changed := v_changed || 'service location'::text;
       end if;
-$a$]
+$a$],
+    -- claim gate: a claim priced with "no postcode" keeps its place (Q36,
+    -- 20261228172100_claim-place-keep.sql; keep this entry in step with that migration)
+    array['public.tg_enforce_claim_gates()',
+      $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+     and old.pricing_region_detail ->> 'postcode' is not null
+     and new.client_id is not distinct from old.client_id$a$,
+      $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+     -- Q36: the kept place may be "no postcode" (a participant with no address). Same-value date
+     -- writes and an export must not re-look the place up; a real date change still does (shift).
+     and new.client_id is not distinct from old.client_id$a$]
   ];
   v_fns constant text[] := array['public.tg_enforce_claim_gates()', 'public.tg_client_shift_worker_pay_guard()',
                                  'public.tg_client_shift_authorization_scope()'];
