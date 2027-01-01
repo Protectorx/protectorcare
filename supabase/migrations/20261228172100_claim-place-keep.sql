@@ -41,7 +41,12 @@ declare
   i int;
   n int;
 begin
-  -- LF first: production's copies of these functions can carry CRLF, and an anchor spans lines
+  -- LF first: production's copies of these functions can carry CRLF, and an anchor spans lines.
+  -- The paste can carry CRLF too (a Windows copy of this file): normalise both sides.
+  for i in 1 .. array_length(v_patches, 1) loop
+    v_patches[i][1] := replace(v_patches[i][1], E'\r\n', E'\n');
+    v_patches[i][2] := replace(v_patches[i][2], E'\r\n', E'\n');
+  end loop;
   v_src := replace(pg_get_functiondef('public.tg_enforce_claim_gates()'::regprocedure), E'\r\n', E'\n');
   for i in 1 .. array_length(v_patches, 1) loop
     n := (length(v_src) - length(replace(v_src, v_patches[i][1], ''))) / length(v_patches[i][1]);
@@ -63,15 +68,15 @@ declare
   n int;
 begin
   v_expected := pg_get_functiondef('public.tg_enforce_claim_gates()'::regprocedure);
-  -- undo the patch
+  -- undo the patch (literals LF-normalised: the paste can carry CRLF)
   v_src := replace(v_expected,
-    $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+    replace($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
      -- Q36: the kept place may be "no postcode" (a participant with no address). Same-value date
      -- writes and an export must not re-look the place up; a real date change still does (shift).
-     and new.client_id is not distinct from old.client_id$a$,
-    $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+     and new.client_id is not distinct from old.client_id$a$, E'\r\n', E'\n'),
+    replace($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
      and old.pricing_region_detail ->> 'postcode' is not null
-     and new.client_id is not distinct from old.client_id$a$);
+     and new.client_id is not distinct from old.client_id$a$, E'\r\n', E'\n'));
   if v_src = v_expected then
     raise exception 'CRLF probe: the patch was not present in tg_enforce_claim_gates()';
   end if;
@@ -81,26 +86,26 @@ begin
                           where p.oid = 'public.tg_enforce_claim_gates()'::regprocedure)) = 0 then
     raise exception 'CRLF probe: tg_enforce_claim_gates() was not stored with CRLF';
   end if;
-  -- the migration's patch loop, on the CRLF-stored copy
+  -- the migration's patch loop, on the CRLF-stored copy (literals LF-normalised)
   v_src := replace(pg_get_functiondef('public.tg_enforce_claim_gates()'::regprocedure), E'\r\n', E'\n');
   n := (length(v_src) - length(replace(v_src,
-    $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+    replace($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
      and old.pricing_region_detail ->> 'postcode' is not null
-     and new.client_id is not distinct from old.client_id$a$, '')))
-    / length($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+     and new.client_id is not distinct from old.client_id$a$, E'\r\n', E'\n'), '')))
+    / length(replace($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
      and old.pricing_region_detail ->> 'postcode' is not null
-     and new.client_id is not distinct from old.client_id$a$);
+     and new.client_id is not distinct from old.client_id$a$, E'\r\n', E'\n'));
   if n <> 1 then
     raise exception 'CRLF probe: patch anchor found % times on the CRLF copy (expected 1)', n;
   end if;
   v_src := replace(v_src,
-    $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+    replace($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
      and old.pricing_region_detail ->> 'postcode' is not null
-     and new.client_id is not distinct from old.client_id$a$,
-    $a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
+     and new.client_id is not distinct from old.client_id$a$, E'\r\n', E'\n'),
+    replace($a$     and old.pricing_region_detail ->> 'location_kind' = v_kind
      -- Q36: the kept place may be "no postcode" (a participant with no address). Same-value date
      -- writes and an export must not re-look the place up; a real date change still does (shift).
-     and new.client_id is not distinct from old.client_id$a$);
+     and new.client_id is not distinct from old.client_id$a$, E'\r\n', E'\n'));
   execute v_src;
   if pg_get_functiondef('public.tg_enforce_claim_gates()'::regprocedure) is distinct from v_expected then
     raise exception 'CRLF probe: patching a CRLF-stored tg_enforce_claim_gates() did not reproduce the migration result';
