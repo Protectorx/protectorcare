@@ -108,8 +108,8 @@ begin
   execute 'drop function if exists public.generate_payroll_run(date,date,date,uuid,jsonb)';
   execute d;
 end $$;
--- DROP removed 20261225195500's narrowing (revoke from public/anon; execute for authenticated only, as on
--- preview_payroll_run and approve_payroll_run): re-apply it on the new signature, and add service_role as before.
+-- DROP removed 20261225195500's narrowing (revoke from public/anon; execute for authenticated, which service_role
+-- inherits): re-apply it on the new signature, with an explicit service_role grant as the branch already carried.
 revoke all on function public.generate_payroll_run(date,date,date,uuid,jsonb) from public, anon;
 grant execute on function public.generate_payroll_run(date,date,date,uuid,jsonb) to authenticated, service_role;
 
