@@ -1,14 +1,13 @@
 import { useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { isReadOnlyMode } from "@/lib/readonly-mode";
 
 type PresenceStatus = "online" | "away" | "busy" | "in_call" | "offline";
 
 export function usePresence() {
   const { user, tenant } = useAuth();
-  const queryClient = useQueryClient();
 
   // Upsert presence. Written DIRECTLY via the supabase client, not through
   // migrateMutation/executeModuleAction: presence is pure telemetry, and the
@@ -71,23 +70,6 @@ export function usePresence() {
     };
   }, [user, tenant, updatePresence]);
 
-  // Subscribe to realtime presence changes
-  useEffect(() => {
-    if (!tenant) return;
-    const channel = supabase
-      .channel("presence-updates")
-      .on("postgres_changes", {
-        event: "*",
-        schema: "public",
-        table: "user_presence",
-      }, () => {
-        queryClient.invalidateQueries({ queryKey: ["team_presence"] });
-      })
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [tenant, queryClient]);
-
   return { updatePresence };
 }
 
@@ -105,6 +87,9 @@ export function useTeamPresence() {
       return (data || []) as any[];
     },
     enabled: !!tenant,
+    // Bounded polling replaces the Realtime channel. React Query does not
+    // overlap this query's refetches, and pauses them when the tab is hidden.
     refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   });
 }
