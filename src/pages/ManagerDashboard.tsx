@@ -1,7 +1,6 @@
 import { orgToday } from "@/lib/org-date";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +15,7 @@ import ComplianceOverrideDialog from "@/components/compliance/ComplianceOverride
 import { dbUntyped } from "@/integrations/supabase/db";
 import { MetricValue } from "@/components/dashboard/MetricValue";
 import { formatMetric } from "@/lib/metric-format";
+import { useBoundedPolling } from "@/lib/bounded-poll";
 
 const severityColor: Record<string, string> = {
   low: "bg-info/15 text-info",
@@ -53,7 +53,7 @@ export default function ManagerDashboard() {
   });
 
   // 2. SLA breaches
-  const { data: slaBreaches = [], isError: slaError } = useQuery({
+  const { data: slaBreaches = [], isError: slaError, refetch: refetchSla } = useQuery({
     queryKey: ["manager-sla", tenantId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("client_shifts")
@@ -69,7 +69,7 @@ export default function ManagerDashboard() {
   });
 
   // 3. Failed sync records
-  const { data: failedSyncs = [], isError: syncsError } = useQuery({
+  const { data: failedSyncs = [], isError: syncsError, refetch: refetchSyncs } = useQuery({
     queryKey: ["manager-sync-failed", tenantId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("client_shifts")
@@ -100,16 +100,16 @@ export default function ManagerDashboard() {
     enabled: !!tenantId,
   });
 
-  // Realtime subscription
-  useEffect(() => {
-    if (!tenantId) return;
-    const channel = supabase
-      .channel("manager-dashboard")
-      .on("postgres_changes", { event: "*", schema: "public", table: "client_shifts" }, () => { refetchShifts(); })
-      .on("postgres_changes", { event: "*", schema: "public", table: "system_escalations" }, () => { refetchEscalations(); })
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [tenantId, refetchShifts, refetchEscalations]);
+  useBoundedPolling(async () => {
+    const results = await Promise.all([
+      refetchShifts(),
+      refetchSla(),
+      refetchSyncs(),
+      refetchEscalations(),
+    ]);
+    const failed = results.find((result) => result.error);
+    if (failed?.error) throw failed.error;
+  }, { enabled: !!tenantId, intervalMs: 30_000, maxBackoffMs: 120_000, immediate: false });
 
   // A count whose query FAILED is unknown, not 0 — null renders as "—" with a tooltip, and the
   // matching table says so instead of "No SLA breaches".

@@ -14,6 +14,7 @@ pub mod functions;
 pub mod holidays;
 pub mod jobs;
 mod mail;
+pub mod mfa;
 mod net;
 mod payslip;
 mod print_html;

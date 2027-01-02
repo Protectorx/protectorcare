@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "name": "rust-cutover-financial-golden-cases",
+  "rate_basis": "SYNTHETIC_CONTRACT_TEST_ONLY",
+  "warning": "Rates and the simplified withholding formula are deterministic fixtures, not SCHADS, ATO or superannuation compliance advice. Production releases separately require current externally sourced award/tax tables and accounting sign-off.",
+  "rules": {
+    "money_unit": "integer AUD cents",
+    "time_unit": "integer elapsed seconds; UTC timestamps are authoritative",
+    "rounding": "round half up once at the documented output boundary",
+    "base_hourly_cents": 5000,
+    "saturday_multiplier": "1.5",
+    "sunday_multiplier": "2",
+    "public_holiday_multiplier": "2.5",
+    "overtime_multiplier": "1.5",
+    "travel_per_km_cents": 95,
+    "sleepover_allowance_cents": 10000,
+    "broken_shift_allowance_cents": 3000,
+    "synthetic_payg_rate": "0.20",
+    "super_rate": "0.12",
+    "remittance_fee_rate": "0.18"
+  },
+  "cases": [
+    {
+      "id": "schads.weekday-ordinary",
+      "domain": "SCHADS",
+      "input": { "start": "2026-07-08T09:00:00+10:00", "end": "2026-07-08T11:00:00+10:00", "category": "ordinary", "hourly_cents": 5000 },
+      "expected": { "elapsed_seconds": 7200, "ordinary_seconds": 7200, "pay_cents": 10000 }
+    },
+    {
+      "id": "schads.saturday-overtime-separated",
+      "domain": "SCHADS",
+      "input": { "segments": [
+        { "start": "2026-07-11T09:00:00+10:00", "end": "2026-07-11T11:00:00+10:00", "category": "saturday" },
+        { "start": "2026-07-11T11:00:00+10:00", "end": "2026-07-11T12:00:00+10:00", "category": "overtime" }
+      ], "hourly_cents": 5000 },
+      "expected": { "line_cents": [15000, 7500], "pay_cents": 22500 },
+      "notes": "Keep penalty and overtime as separate lines; never average multipliers."
+    },
+    {
+      "id": "schads.sunday-and-public-holiday",
+      "domain": "SCHADS",
+      "input": { "segments": [
+        { "minutes": 120, "category": "sunday" },
+        { "minutes": 120, "category": "public_holiday" }
+      ], "hourly_cents": 5000 },
+      "expected": { "line_cents": [20000, 25000], "pay_cents": 45000 }
+    },
+    {
+      "id": "travel.kilometres-and-time",
+      "domain": "travel",
+      "input": { "kilometres_milli": 24000, "travel_minutes": 15, "hourly_cents": 5000, "per_km_cents": 95 },
+      "expected": { "kilometre_charge_cents": 2280, "travel_time_cents": 1250, "pay_cents": 3530 }
+    },
+    {
+      "id": "sleepover.disturbance-is-additional",
+      "domain": "sleepover",
+      "input": { "sleepover_count": 1, "disturbance_minutes": 30, "hourly_cents": 5000, "disturbance_multiplier": "2", "allowance_cents": 10000 },
+      "expected": { "allowance_cents": 10000, "disturbance_cents": 5000, "pay_cents": 15000 },
+      "notes": "The disturbance is worked time, not absorbed into the allowance."
+    },
+    {
+      "id": "broken-shift.two-segments-one-allowance",
+      "domain": "broken-shift",
+      "input": { "segments_minutes": [120, 60], "hourly_cents": 5000, "allowance_cents": 3000 },
+      "expected": { "worked_cents": 15000, "allowance_cents": 3000, "pay_cents": 18000, "allowance_count": 1 }
+    },
+    {
+      "id": "payroll.aggregate-and-round-once",
+      "domain": "payroll",
+      "input": { "ordinary_cents": 10000, "saturday_cents": 15000, "allowance_cents": 3000, "superable_cents": 25000, "synthetic_payg_rate": "0.20", "super_rate": "0.12" },
+      "expected": { "gross_cents": 28000, "payg_cents": 5600, "super_cents": 3000, "net_cents": 22400 }
+    },
+    {
+      "id": "payg.positive-rounding-boundary",
+      "domain": "PAYG",
+      "input": { "gross_cents": 50003, "synthetic_payg_rate": "0.20" },
+      "expected": { "unrounded_milli_cents": 10000600, "payg_cents": 10001 },
+      "notes": "50003 × 0.20 = 10000.6 cents; half-up at the final whole-cent boundary yields 10001. No intermediate rounding."
+    },
+    {
+      "id": "super.not-added-to-net-pay",
+      "domain": "super",
+      "input": { "superable_ordinary_cents": 18000, "overtime_cents": 7500, "super_rate": "0.12" },
+      "expected": { "super_cents": 2160, "gross_cents": 25500, "net_before_withholding_cents": 25500 },
+      "notes": "Employer super is a liability/contribution, not an additional cash line in net pay; overtime exclusion here is a synthetic fixture rule."
+    },
+    {
+      "id": "invoice.gst-and-gst-free",
+      "domain": "invoice",
+      "input": { "lines": [
+        { "line_id": "gst", "net_cents": 10000, "gst_basis_points": 1000 },
+        { "line_id": "gst-free", "net_cents": 2500, "gst_basis_points": 0 }
+      ] },
+      "expected": { "subtotal_cents": 12500, "gst_cents": 1000, "total_cents": 13500 }
+    },
+    {
+      "id": "claims.exact-total-and-duplicate-refusal",
+      "domain": "claims",
+      "input": { "lines": [
+        { "external_line_id": "c-1", "amount_cents": 10000 },
+        { "external_line_id": "c-2", "amount_cents": 2550 },
+        { "external_line_id": "c-3", "amount_cents": 1425 }
+      ], "replay_external_line_id": "c-2" },
+      "expected": { "accepted_count": 3, "total_cents": 13975, "replay_error": "duplicate_claim_line", "accepted_after_replay": 3, "total_after_replay_cents": 13975 }
+    },
+    {
+      "id": "remittance.fee-rounding-and-net",
+      "domain": "remittance",
+      "input": { "gross_cents": 13975, "fee_rate": "0.18" },
+      "expected": { "unrounded_fee_milli_cents": 2515500, "fee_cents": 2516, "net_cents": 11459, "identity": "gross_cents = fee_cents + net_cents" }
+    },
+    {
+      "id": "time.dst-spring-forward-nonexistent-local-time",
+      "domain": "time-zone",
+      "timezone": "Australia/Sydney",
+      "input": { "start": "2026-10-03T15:30:00Z", "end": "2026-10-03T16:30:00Z" },
+      "expected": { "start_local": "2026-10-04T01:30:00+10:00", "end_local": "2026-10-04T03:30:00+10:00", "elapsed_seconds": 3600 },
+      "notes": "Local wall-clock subtraction would incorrectly produce two hours; 02:30 does not exist on this date."
+    },
+    {
+      "id": "time.dst-fall-back-repeated-local-time",
+      "domain": "time-zone",
+      "timezone": "Australia/Sydney",
+      "input": { "start": "2026-04-04T16:30:00Z", "end": "2026-04-04T17:30:00Z" },
+      "expected": { "start_local": "2026-04-05T02:30:00+11:00", "end_local": "2026-04-05T02:30:00+10:00", "elapsed_seconds": 3600 },
+      "notes": "Both local readings are 02:30 but their UTC offsets differ. Preserve the offset/instant, not just the wall time."
+    },
+    {
+      "id": "time.overnight-date-boundary",
+      "domain": "time-zone",
+      "timezone": "Australia/Sydney",
+      "input": { "start": "2026-07-08T23:00:00+10:00", "end": "2026-07-09T01:00:00+10:00" },
+      "expected": { "elapsed_seconds": 7200, "start_service_date": "2026-07-08", "end_service_date": "2026-07-09", "overnight": true }
+    },
+    {
+      "id": "isolation.cross-tenant-financial-read-and-write",
+      "domain": "tenant-isolation",
+      "input": { "caller_tenant": "synthetic-tenant-a", "target_tenant": "synthetic-tenant-b", "target_invoice": "synthetic-invoice-b" },
+      "expected": { "read_rows": [], "write_status": 403, "target_unchanged": true, "audit_contains_target_payload": false }
+    },
+    {
+      "id": "idempotency.pay-run-retry-and-concurrent-approval",
+      "domain": "idempotency",
+      "input": { "idempotency_key": "synthetic-pay-run-1", "parallel_approvals": 2 },
+      "expected": { "pay_run_count": 1, "entry_count_unchanged_on_retry": true, "successful_approvals": 1, "final_status": "approved", "external_submission_count": 1 }
+    }
+  ]
+}

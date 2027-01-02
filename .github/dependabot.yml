@@ -1,9 +1,6 @@
-# Dependency updates + security-fix PRs. Dependabot *alerts* (the vuln feed) are enabled separately in
-# Settings → Code security → Dependabot (free on private repos); this file drives the update PRs.
-# Closes SoA A.8.8 (technical vulnerability management) together with the npm-audit CI gate.
+# Dependency updates + security-fix PRs. Alerts are enabled separately in Settings → Code security.
 version: 2
 updates:
-  # App dependencies.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -12,11 +9,9 @@ updates:
     open-pull-requests-limit: 10
     labels: ["dependencies"]
     groups:
-      # Batch low-risk bumps into one PR to cut noise; majors still come through individually.
       minor-and-patch:
         update-types: ["minor", "patch"]
 
-  # The self-hosted AV scanner service.
   - package-ecosystem: "npm"
     directory: "/clamav"
     schedule:
@@ -25,7 +20,17 @@ updates:
     open-pull-requests-limit: 5
     labels: ["dependencies", "av-scanner"]
 
-  # Keep the GitHub Actions we pin up to date (they're supply-chain too).
+  - package-ecosystem: "cargo"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    labels: ["dependencies", "rust"]
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

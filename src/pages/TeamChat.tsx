@@ -1,6 +1,5 @@
 // Team Chat (/discuss) — channels and direct messages for the organisation's staff and workers.
-// Module `discuss`. Server: 20260930050100_team_chat.sql — reads are RLS-scoped to the team (so the
-// Realtime feed only delivers what the viewer may see) and every write is an RPC.
+// Module `discuss`. Server: 20260930050100_team_chat.sql — reads are RLS-scoped to the team and every write is an RPC.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -17,9 +16,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { QueryError } from "@/components/QueryError";
-import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
+import { useBoundedPolling } from "@/lib/bounded-poll";
 import { cn } from "@/lib/utils";
 import { channelSlug, chatError, sortPeople, type ChatChannel, type ChatMessage, type ChatOverview, type ChatTarget } from "@/lib/team-chat";
 
@@ -30,8 +29,7 @@ async function call<T>(fn: string, args: Record<string, unknown> = {}): Promise<
 }
 
 export default function TeamChat() {
-  const { user, tenantId } = useAuth();
-  const qc = useQueryClient();
+  const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
   const overview = useQuery({
@@ -39,8 +37,12 @@ export default function TeamChat() {
     enabled: !!user,
     meta: { errorInline: true },
     queryFn: () => call<ChatOverview>("chat_overview"),
-    refetchInterval: 60_000,
   });
+
+  useBoundedPolling(async () => {
+    const result = await overview.refetch();
+    if (result.error) throw result.error;
+  }, { enabled: !!user, intervalMs: 60_000, maxBackoffMs: 120_000, immediate: false });
 
   const target: ChatTarget | null = params.get("dm") ? { kind: "dm", id: params.get("dm")! }
     : params.get("channel") ? { kind: "channel", id: params.get("channel")! } : null;
@@ -49,23 +51,6 @@ export default function TeamChat() {
   const active: ChatTarget | null = target ?? (channels.find((c) => c.is_default) ? { kind: "channel", id: channels.find((c) => c.is_default)!.id } : null);
 
   const go = (t: ChatTarget) => setParams(t.kind === "dm" ? { dm: t.id } : { channel: t.id }, { replace: true });
-
-  // Realtime: RLS decides what reaches this viewer; any new message refreshes the lists.
-  useEffect(() => {
-    if (!tenantId || !user) return;
-    const ch = supabase
-      .channel(`team-chat-${user.id}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "channel_messages", filter: `tenant_id=eq.${tenantId}` }, () => {
-        qc.invalidateQueries({ queryKey: ["chat_messages"] });
-        qc.invalidateQueries({ queryKey: ["chat_overview"] });
-      })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "direct_messages", filter: `recipient_id=eq.${user.id}` }, () => {
-        qc.invalidateQueries({ queryKey: ["chat_dm"] });
-        qc.invalidateQueries({ queryKey: ["chat_overview"] });
-      })
-      .subscribe();
-    return () => { supabase.removeChannel(ch); };
-  }, [tenantId, user, qc]);
 
   return (
     <div className="space-y-4">
@@ -153,6 +138,10 @@ function ChannelPane({ channel, people }: { channel: ChatChannel | null; people:
     meta: { errorInline: true },
     queryFn: () => call<ChatMessage[]>("chat_messages", { _channel_id: channel!.id, _limit: 100 }),
   });
+  useBoundedPolling(async () => {
+    const result = await msgs.refetch();
+    if (result.error) throw result.error;
+  }, { enabled: !!channel, intervalMs: 15_000, maxBackoffMs: 60_000, immediate: false });
   const post = useChatMutation<string>("chat_post", (body) => ({ _channel_id: channel!.id, _body: body }));
   const join = useChatMutation<void>("chat_join", () => ({ _channel_id: channel!.id }));
   const leave = useChatMutation<void>("chat_leave", () => ({ _channel_id: channel!.id }));
@@ -190,6 +179,10 @@ function DmPane({ otherId, name }: { otherId: string; name: string | null }) {
     meta: { errorInline: true },
     queryFn: () => call<ChatMessage[]>("chat_dm_thread", { _other: otherId, _limit: 100 }),
   });
+  useBoundedPolling(async () => {
+    const result = await msgs.refetch();
+    if (result.error) throw result.error;
+  }, { intervalMs: 15_000, maxBackoffMs: 60_000, immediate: false });
   const send = useChatMutation<string>("chat_dm_send", (body) => ({ _other: otherId, _body: body }));
   const markRead = useChatMutation<void>("chat_dm_mark_read", () => ({ _other: otherId }));
   const unread = (msgs.data ?? []).some((m) => !m.mine && m.is_read === false);
@@ -280,12 +273,12 @@ function CreateChannelDialog({ people, onClose, onCreated }: { people: ChatOverv
           <DialogDescription>Public channels can be found and joined by anyone on the team. Private channels are for the people you add.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="space-y-1">
+          <div className="space-y-2">
             <Label htmlFor="ch-name">Name</Label>
             <Input id="ch-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="e.g. rostering" />
             {slug && <p className="text-[11px] text-muted-foreground">Shown as #{slug}</p>}
           </div>
-          <div className="space-y-1">
+          <div className="space-y-2">
             <Label htmlFor="ch-desc">What’s it for? (optional)</Label>
             <Input id="ch-desc" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} />
           </div>

@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { logAuditAction } from "@/lib/audit-log";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { useBoundedPolling } from "@/lib/bounded-poll";
 import { toast } from "sonner";
 
 /**
@@ -84,7 +84,7 @@ export function useSecureMessaging(threadId: string | null) {
   const tenantId = tenant?.id;
 
   // Fetch and decrypt messages
-  const { data: messages = [], isLoading } = useQuery({
+  const { data: messages = [], isLoading, refetch: refetchMessages } = useQuery({
     queryKey: ["secure_messages", threadId],
     queryFn: async () => {
       if (!threadId) return [];
@@ -107,31 +107,12 @@ export function useSecureMessaging(threadId: string | null) {
       })) as DecryptedMessage[];
     },
     enabled: !!threadId,
-    refetchInterval: 5000, // Poll every 5s as backup to realtime
   });
 
-  // Subscribe to realtime updates
-  useEffect(() => {
-    if (!threadId) return;
-
-    const channel = supabase
-      .channel(`messages_${threadId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "secure_messages",
-          filter: `thread_id=eq.${threadId}`,
-        },
-        () => {
-          qc.invalidateQueries({ queryKey: ["secure_messages", threadId] });
-        }
-      )
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [threadId]);
+  useBoundedPolling(async () => {
+    const result = await refetchMessages();
+    if (result.error) throw result.error;
+  }, { enabled: !!threadId, intervalMs: 5_000, maxBackoffMs: 30_000, immediate: false });
 
   // Send message
   const sendMessage = useMutation({

@@ -152,6 +152,23 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
         const e = errorInfo(err);
         const isConflict = e.code === "23505" || e.status === 409;
 
+        // The server may have committed an insert before its response was lost. On the next attempt the stable,
+        // client-generated id produces 23505/409. Read that id back with the same pinned session and accept it only
+        // when every sent field matches. A missing, unreadable or different row keeps the normal conflict/failure path.
+        if (isConflict && item.action === "insert") {
+          const serverId = await committedInsertId(item, token);
+          if (serverId) {
+            await offlineDb.syncQueue.update(key, {
+              status: "synced",
+              server_id: serverId,
+              synced_at: new Date().toISOString(),
+            });
+            statusMap.set(item.temp_id, "synced");
+            syncedCount++;
+            continue;
+          }
+        }
+
         if (isConflict && COMPLIANCE_TABLES.has(item.table)) {
           // Compliance-critical conflict — flag for user resolution
           await offlineDb.syncQueue.update(key, {
@@ -225,8 +242,8 @@ async function autoMerge(item: SyncQueueItem, token: string): Promise<boolean> {
   return !error;
 }
 
-/** Send one queued write, as the session `token` belongs to. A refused request throws (it used to be marked synced and lost). */
-async function syncItem(item: SyncQueueItem, token: string): Promise<string | undefined> {
+/** Build exactly the JSON object an item sends, including same-owner dependency resolution. */
+async function payloadForServer(item: SyncQueueItem): Promise<Record<string, unknown>> {
   const payload = { ...item.payload };
 
   // Replace temp references with server IDs (only from the same owner's synced row)
@@ -243,6 +260,43 @@ async function syncItem(item: SyncQueueItem, token: string): Promise<string | un
 
   delete payload._offline;
   delete payload._temp_id;
+  return payload;
+}
+
+/** JSON.stringify with object keys ordered recursively; undefined is omitted as it is in the HTTP request body. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, current) => {
+    if (!current || typeof current !== "object" || Array.isArray(current)) return current;
+    return Object.fromEntries(Object.keys(current).sort().map((key) => [key, current[key]]));
+  });
+}
+
+/**
+ * Return the id of an insert that was actually committed by an earlier attempt, but only when the visible row is
+ * exactly the change still queued. RLS scopes this read; a conflicting id containing other data is not success.
+ */
+async function committedInsertId(item: SyncQueueItem, token: string): Promise<string | null> {
+  const id = item.payload.id;
+  if (item.action !== "insert" || typeof id !== "string" || !id) return null;
+  try {
+    const payload = await payloadForServer(item);
+    const { data, error } = await dbUntyped
+      .from(item.table)
+      .select("*")
+      .setHeader(AUTH, asSession(token)[AUTH])
+      .eq("id", id)
+      .maybeSingle();
+    if (error || !data) return null;
+    const matches = Object.entries(payload).every(([key, value]) => canonicalJson(data[key]) === canonicalJson(value));
+    return matches ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Send one queued write, as the session `token` belongs to. A refused request throws (it used to be marked synced and lost). */
+async function syncItem(item: SyncQueueItem, token: string): Promise<string | undefined> {
+  const payload = await payloadForServer(item);
 
   if (item.action === "insert") {
     const { data, error } = await dbUntyped
@@ -262,7 +316,7 @@ async function syncItem(item: SyncQueueItem, token: string): Promise<string | un
       .setHeader(AUTH, asSession(token)[AUTH])
       .eq("id", id);
     if (error) throw error;
-    return id;
+    return typeof id === "string" ? id : undefined;
   } else if (item.action === "rpc") {
     // A queued server call (SEC9: complete_shift). Only functions on this list run from the queue.
     if (!QUEUEABLE_RPCS.has(item.table)) throw new Error(`Queued call to ${item.table} is not allowed`);

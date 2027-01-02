@@ -12,6 +12,7 @@
 //!   that short window ends the whole session: it means the token was copied.
 //! - Only the hash of a refresh token is stored.
 //! - A session ends on sign-out, when idle too long, and at a fixed age.
+//! - MFA metadata never includes a factor secret, and refresh preserves the session's stored AAL and AMR.
 //! - All of it runs on the sign-in service's own database login; no client role can read these tables.
 
 use crate::{AppState, auth::Caller, error::ApiError};
@@ -62,6 +63,7 @@ pub fn router() -> Router<AppState> {
         .route("/logout", post(logout))
         .route("/verify", get(crate::account::verify).post(crate::account::confirm))
         .route("/recover", post(crate::account::recover))
+        .merge(crate::mfa::router())
 }
 
 const fn bad_request(code: &'static str, message: &'static str) -> ApiError {
@@ -291,11 +293,18 @@ async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) 
     if current != Some((Some(hash), true)) {
         return Err(invalid_credentials());
     }
-    let (account, session_id, refresh_token) = open_session(&mut tx, state, account.id, headers, now).await?;
+    let (account, session_id, refresh_token) =
+        open_session(&mut tx, state, account.id, headers, now, "password").await?;
+    let factors = crate::mfa::factors_json(&mut tx, account.id, session_id).await?;
+    let amr = initial_amr("password", now);
     // Build the answer before committing: if signing fails, no session is left behind.
-    let response = session_response(state, &account, session_id, "aal1", "password", refresh_token, now)?;
+    let response = session_response(state, &account, session_id, "aal1", &amr, factors, refresh_token, now)?;
     tx.commit().await?;
     Ok(Json(response))
+}
+
+pub(crate) fn initial_amr(method: &str, now: DateTime<Utc>) -> Value {
+    json!([{ "method": method, "timestamp": now.timestamp() }])
 }
 
 /// A new session for an account: its row, its first refresh token, and the sign-in time stamped on the account.
@@ -306,6 +315,7 @@ pub(crate) async fn open_session(
     user_id: Uuid,
     headers: &HeaderMap,
     now: DateTime<Utc>,
+    method: &str,
 ) -> Result<(Account, Uuid, String), sqlx::Error> {
     let session_id = Uuid::new_v4();
     let refresh_token = random_token();
@@ -314,7 +324,8 @@ pub(crate) async fn open_session(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.chars().take(400).collect());
     sqlx::query(
-        "insert into auth.sessions (id, user_id, created_at, idle_expires_at, expires_at, user_agent)          values ($1, $2, $3, $4, $5, $6)",
+        "insert into auth.sessions (id, user_id, created_at, idle_expires_at, expires_at, user_agent, amr) \
+         values ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(session_id)
     .bind(user_id)
@@ -322,6 +333,7 @@ pub(crate) async fn open_session(
     .bind(now + Duration::seconds(state.config.session_idle_seconds.min(state.config.session_max_seconds)))
     .bind(now + Duration::seconds(state.config.session_max_seconds))
     .bind(user_agent)
+    .bind(initial_amr(method, now))
     .execute(&mut **tx)
     .await?;
     store_refresh_token(tx, &refresh_token, session_id, None).await?;
@@ -348,10 +360,26 @@ pub(crate) async fn load_account(pool: &sqlx::PgPool, user_id: Uuid) -> Result<O
     .await
 }
 
+/// The same account read inside an existing auth transaction, so MFA sees one consistent account state.
+pub(crate) async fn load_account_in(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<Option<Account>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "select ",
+        account_columns!(),
+        " from auth.users u where u.id = $1"
+    ))
+    .bind(user_id)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
 #[derive(sqlx::FromRow)]
 struct SessionRow {
     user_id: Uuid,
     aal: String,
+    amr: Value,
     ended_at: Option<DateTime<Utc>>,
     idle_expires_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
@@ -377,7 +405,7 @@ async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>,
     // two refreshes of the same session are decided one after the other.
     let mut tx = state.auth_pool.begin().await?;
     let session: Option<SessionRow> = sqlx::query_as(
-        "select user_id, aal, ended_at, idle_expires_at, expires_at from auth.sessions where id = $1 for update",
+        "select user_id, aal, amr, ended_at, idle_expires_at, expires_at from auth.sessions where id = $1 for update",
     )
     .bind(session_id)
     .fetch_optional(&mut *tx)
@@ -443,23 +471,33 @@ async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>,
         .execute(&mut *tx)
         .await?;
     // Used tokens are kept for as long as the session lives: a copy presented at any point ends it.
-    let response = session_response(state, &account, session_id, &session.aal, "password", successor, now)?;
+    let factors = crate::mfa::factors_json(&mut tx, session.user_id, session_id).await?;
+    let response = session_response(
+        state,
+        &account,
+        session_id,
+        &session.aal,
+        &session.amr,
+        factors,
+        successor,
+        now,
+    )?;
     tx.commit().await?;
     Ok(Json(response))
 }
 
 async fn user(State(state): State<AppState>, caller: Caller) -> Result<Json<Value>, ApiError> {
     let who = caller.require_signed_in()?;
-    let (active,): (bool,) = sqlx::query_as("select auth.session_active($1, $2)")
-        .bind(who.session_id)
-        .bind(who.user_id)
-        .fetch_one(&state.auth_pool)
-        .await?;
-    if !active {
+    let mut tx = state.auth_pool.begin().await?;
+    let account = load_account_in(&mut tx, who.user_id).await?;
+    let Some(account) = account else {
         return Err(ApiError::session_ended());
-    }
-    let account = load_account(&state.auth_pool, who.user_id).await?;
-    account.map(|a| Json(a.to_json())).ok_or(ApiError::session_ended())
+    };
+    let factors = crate::mfa::factors_json(&mut tx, who.user_id, who.session_id).await?;
+    let mut answer = account.to_json();
+    answer["factors"] = factors;
+    tx.commit().await?;
+    Ok(Json(answer))
 }
 
 #[derive(Deserialize)]
@@ -561,7 +599,7 @@ fn successor_token(secret: &str, presented: &str) -> String {
     url_safe(&mac.finalize().into_bytes())
 }
 
-async fn store_refresh_token(
+pub(crate) async fn store_refresh_token(
     tx: &mut Transaction<'_, Postgres>,
     token: &str,
     session_id: Uuid,
@@ -580,14 +618,15 @@ async fn store_refresh_token(
     Ok(())
 }
 
-/// The answer to a successful sign-in: a signed access token, the refresh token, and the user. `method` is how
-/// the session began ("password", or the kind of emailed link).
+/// The answer to a successful sign-in or MFA proof: a signed access token, the refresh token, and the user.
+/// `amr` is the stored authentication-method history, and `factors` contains metadata only, never a secret.
 pub(crate) fn session_response(
     state: &AppState,
     account: &Account,
     session_id: Uuid,
     aal: &str,
-    method: &str,
+    amr: &Value,
+    factors: Value,
     refresh_token: String,
     now: DateTime<Utc>,
 ) -> Result<Value, ApiError> {
@@ -603,20 +642,22 @@ pub(crate) fn session_response(
         "user_metadata": account.raw_user_meta_data.clone().unwrap_or_else(|| json!({})),
         "session_id": session_id,
         "aal": aal,
-        "amr": [{ "method": method, "timestamp": now.timestamp() }],
+        "amr": amr,
         "is_anonymous": account.is_anonymous,
         "iat": now.timestamp(),
         "exp": expires_at,
     });
     let key = EncodingKey::from_secret(state.config.jwt_secret.as_bytes()).map_err(|_| ApiError::Internal)?;
     let access_token = encode(&Header::default(), &claims, &key).map_err(|_| ApiError::Internal)?;
+    let mut user = account.to_json();
+    user["factors"] = factors;
     Ok(json!({
         "access_token": access_token,
         "token_type": "bearer",
         "expires_in": state.config.access_token_ttl,
         "expires_at": expires_at,
         "refresh_token": refresh_token,
-        "user": account.to_json(),
+        "user": user,
     }))
 }
 
@@ -635,6 +676,9 @@ pub async fn housekeeping(state: &AppState) -> Result<(), ApiError> {
     // emailed links a day past their expiry
     sqlx::query("delete from auth.one_time_tokens where expires_at < $1")
         .bind(now - Duration::days(1))
+        .execute(&state.auth_pool)
+        .await?;
+    sqlx::query("select auth.mfa_housekeeping()")
         .execute(&state.auth_pool)
         .await?;
     Ok(())

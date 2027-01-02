@@ -690,11 +690,14 @@ pub(crate) async fn exchange_code(
         return Err(refused());
     };
     let mut tx = state.auth_pool.begin().await?;
-    let (account, session_id, refresh_token) = signin::open_session(&mut tx, state, user_id, headers, now).await?;
+    let (account, session_id, refresh_token) =
+        signin::open_session(&mut tx, state, user_id, headers, now, "recovery").await?;
     if account.banned(now) {
         return Err(refused());
     }
-    let session = signin::session_response(state, &account, session_id, "aal1", "recovery", refresh_token, now)?;
+    let factors = crate::mfa::factors_json(&mut tx, user_id, session_id).await?;
+    let amr = signin::initial_amr("recovery", now);
+    let session = signin::session_response(state, &account, session_id, "aal1", &amr, factors, refresh_token, now)?;
     tx.commit().await?;
     Ok(Json(session))
 }
@@ -862,8 +865,16 @@ pub(crate) async fn change_password(
     if !changed {
         return Err(ApiError::session_ended());
     }
-    let account = signin::load_account(&state.auth_pool, who.user_id).await?;
-    account.map(|a| Json(a.to_json())).ok_or(ApiError::session_ended())
+    let mut tx = state.auth_pool.begin().await?;
+    let account = signin::load_account_in(&mut tx, who.user_id).await?;
+    let Some(account) = account else {
+        return Err(ApiError::session_ended());
+    };
+    let factors = crate::mfa::factors_json(&mut tx, who.user_id, who.session_id).await?;
+    let mut answer = account.to_json();
+    answer["factors"] = factors;
+    tx.commit().await?;
+    Ok(Json(answer))
 }
 
 #[cfg(test)]

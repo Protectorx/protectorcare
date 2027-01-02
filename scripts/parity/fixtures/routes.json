@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "name": "rust-cutover-route-contracts",
+  "cases": [
+    {
+      "id": "health.live",
+      "tags": ["smoke", "caching"],
+      "request": { "method": "GET", "path": "/health" },
+      "expect": {
+        "status": 200,
+        "json_subset": { "status": "ok" },
+        "headers": { "cache-control": "no-store", "content-type": "application/json" }
+      },
+      "known_gap": "Deno health reports healthy/degraded with runtime and database checks; Rust currently reports status ok. Align on one health schema before cutover."
+    },
+    {
+      "id": "health.preflight",
+      "tags": ["smoke", "cors"],
+      "request": {
+        "method": "OPTIONS",
+        "path": "/health",
+        "headers": { "origin": "${PARITY_ORIGIN}", "access-control-request-method": "GET", "access-control-request-headers": "authorization,content-type" }
+      },
+      "required_env": ["PARITY_ORIGIN"],
+      "expect": { "status": 200, "headers": { "access-control-allow-origin": "${PARITY_ORIGIN}" } },
+      "known_gap": "Deno health returns wildcard CORS; Rust uses an origin allowlist. The production contract must choose and test the allowlist."
+    },
+    {
+      "id": "errors.unknown-route",
+      "tags": ["smoke", "errors"],
+      "request": { "method": "GET", "path": "/functions/v1/__parity_missing_route__" },
+      "expect": { "status": 404, "json": { "code": 404, "error_code": "not_found", "msg": "Not found" } },
+      "known_gap": "Confirm the front proxy does not replace the JSON body with a platform HTML error."
+    },
+    {
+      "id": "auth.missing-token",
+      "tags": ["auth", "errors", "roles"],
+      "request": { "method": "GET", "path": "/auth/v1/user" },
+      "expect": { "status": 401, "json": { "code": 401, "error_code": "bad_jwt", "msg": "Invalid or expired token" } }
+    },
+    {
+      "id": "auth.password-success",
+      "tags": ["auth", "json"],
+      "request": {
+        "method": "POST",
+        "path": "/auth/v1/token?grant_type=password",
+        "json": { "email": "${PARITY_USER_EMAIL}", "password": "${PARITY_USER_PASSWORD}" }
+      },
+      "required_env": ["PARITY_USER_EMAIL", "PARITY_USER_PASSWORD"],
+      "expect": {
+        "status": 200,
+        "json_subset": { "token_type": "bearer", "user": { "email": "${PARITY_USER_EMAIL}" } },
+        "required_json_paths": ["access_token", "refresh_token", "expires_in", "expires_at", "user.id"],
+        "headers": { "content-type": "application/json" }
+      }
+    },
+    {
+      "id": "auth.invalid-password",
+      "tags": ["auth", "errors", "limits"],
+      "request": {
+        "method": "POST",
+        "path": "/auth/v1/token?grant_type=password",
+        "json": { "email": "${PARITY_USER_EMAIL}", "password": "definitely-not-the-parity-password" }
+      },
+      "required_env": ["PARITY_USER_EMAIL"],
+      "expect": { "status": 400, "json_subset": { "error_code": "invalid_credentials" } }
+    },
+    {
+      "id": "auth.concurrent-refresh-replay",
+      "tags": ["auth", "concurrency", "idempotency"],
+      "request": {
+        "method": "POST",
+        "path": "/auth/v1/token?grant_type=refresh_token",
+        "json": { "refresh_token": "${PARITY_REPLAYABLE_REFRESH_TOKEN}" }
+      },
+      "required_env": ["PARITY_REPLAYABLE_REFRESH_TOKEN"],
+      "repeat": 2,
+      "concurrency": 2,
+      "repeat_identical": true,
+      "expect": {
+        "status": 200,
+        "json_subset": { "token_type": "bearer" },
+        "required_json_paths": ["access_token", "refresh_token", "user.id"]
+      },
+      "notes": "Use a synthetic staging session. Both immediate replays must return the same successor. A replay after the ten-second grace window belongs to a separate reuse-detection case and must end the session."
+    },
+    {
+      "id": "auth.refresh-after-grace-revokes",
+      "tags": ["auth", "security", "idempotency"],
+      "request": {
+        "method": "POST",
+        "path": "/auth/v1/token?grant_type=refresh_token",
+        "json": { "refresh_token": "${PARITY_EXPIRED_GRACE_REFRESH_TOKEN}" }
+      },
+      "required_env": ["PARITY_EXPIRED_GRACE_REFRESH_TOKEN"],
+      "expect": { "status": 400, "json_subset": { "error_code": "refresh_token_not_found" } },
+      "notes": "Fixture setup must present the token once, wait beyond ten seconds, then present it again and independently verify that every token in the session is revoked."
+    },
+    {
+      "id": "tenant.other-tenant-row-invisible",
+      "tags": ["tenant-isolation", "roles"],
+      "request": {
+        "method": "GET",
+        "path": "/rest/v1/clients?id=eq.${PARITY_TENANT_B_CLIENT_ID}&select=id",
+        "token_env": "PARITY_TENANT_A_TOKEN"
+      },
+      "required_env": ["PARITY_TENANT_A_TOKEN", "PARITY_TENANT_B_CLIENT_ID"],
+      "expect": { "status": 200, "json": [] }
+    },
+    {
+      "id": "roles.viewer-cannot-write-payroll",
+      "tags": ["roles", "errors"],
+      "request": {
+        "method": "POST",
+        "path": "/rest/v1/rpc/generate_pay_run",
+        "token_env": "PARITY_VIEWER_TOKEN",
+        "json": { "p_run_id": "${PARITY_VIEWER_PAY_RUN_ID}" }
+      },
+      "required_env": ["PARITY_VIEWER_TOKEN", "PARITY_VIEWER_PAY_RUN_ID"],
+      "expect": { "status": 403, "json_subset": { "code": "42501" } },
+      "known_gap": "Map PostgREST's SQLSTATE body and the Rust bridge refusal to one documented status/body before enabling this as a blocking case."
+    },
+    {
+      "id": "limits.rate-limited-response",
+      "tags": ["limits", "errors"],
+      "request": { "method": "POST", "path": "/functions/v1/rate-limit", "json": { "key": "parity-fixed-window", "limit": 1, "window_seconds": 60 } },
+      "repeat": 2,
+      "concurrency": 1,
+      "expect": { "status": 429, "json_subset": { "error": "rate_limit_exceeded" }, "required_headers": ["retry-after"] },
+      "known_gap": "Replace the sample body with the deployed rate-limit action captured in the route register; do not run against production."
+    },
+    {
+      "id": "idempotency.same-key-one-effect",
+      "tags": ["idempotency", "claims"],
+      "request": {
+        "method": "POST",
+        "path": "/functions/v1/submit-proda-claims",
+        "token_env": "PARITY_MANAGER_TOKEN",
+        "headers": { "idempotency-key": "${PARITY_IDEMPOTENCY_KEY}" },
+        "json": { "submission_id": "${PARITY_CLAIM_SUBMISSION_ID}" }
+      },
+      "required_env": ["PARITY_MANAGER_TOKEN", "PARITY_IDEMPOTENCY_KEY", "PARITY_CLAIM_SUBMISSION_ID"],
+      "repeat": 2,
+      "concurrency": 2,
+      "repeat_identical": true,
+      "expect": { "status": 200, "required_json_paths": ["submission_id"] },
+      "known_gap": "Enable only after the selected claim handler defines its idempotency response. Verify one external submission and one database effect out of band."
+    }
+  ]
+}
